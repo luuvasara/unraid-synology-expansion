@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>Synology Expansion Unit Driver for Unraid is a kernel driver for Synology expansion units (tested: DX1215): fan level and alarms, power status, unit model and bay LEDs. Support and questions: the GitHub issues of this repository.</Profile>
+  <Icon>https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main/icon.png</Icon>
+  <WebPage>https://github.com/luuvasara/unraid-synology-expansion</WebPage>
+</CommunityApplications>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Plugin>
+  <Name>Synology Expansion Unit Driver</Name>
+  <PluginURL>https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main/synology-expansion.plg</PluginURL>
+  <Support>https://github.com/luuvasara/unraid-synology-expansion/issues</Support>
+  <Project>https://github.com/luuvasara/unraid-synology-expansion</Project>
+  <Icon>https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main/icon.png</Icon>
+  <Category>Tools:System</Category>
+  <MinVer>7.0.0</MinVer>
+  <License>GPL-2.0</License>
+  <ReadMe>https://github.com/luuvasara/unraid-synology-expansion#readme</ReadMe>
+  <ExtraSearchTerms>synology dx1215 expansion unit port multiplier fan led</ExtraSearchTerms>
+  <Overview>A small kernel module, synology_dx, for Synology expansion units on the Marvell 88SM9705 port multiplier (tested: DX1215). One build per supported Unraid kernel is inside the package.
+
+- Fan level of the unit (full, middle, low), both fan alarms, power status and the unit model.
+- Green bay LEDs on the unit and on the DS2415+, on by default; orange fault LEDs follow disk health when the Synology Hardware plugin is installed.
+- Settings, Utilities, Synology Expansion Unit Driver says in plain words whether the driver works and what was checked.
+- The loader checks the kernel build (sha256, vermagic) before loading and never blocks the boot. Removing the plugin puts back what the driver found at load.
+
+The fan policy and the overview live in the companion plugin, Synology Hardware.
+
+Experimental.</Overview>
+</Plugin>

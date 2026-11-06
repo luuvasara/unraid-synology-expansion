@@ -13,10 +13,28 @@ VER=${1:-$PLGVER}
 OUT=$HERE/../packages; mkdir -p "$OUT"
 PKG=$OUT/synology-expansion-$VER-x86_64-1.txz
 S=usr/local/emhttp/plugins/synology-expansion
+RDIR=$(cd "$HERE/.." && pwd)
+KIT=$RDIR/kit   # the shared plugin kit (About tab, install message, changes parser), copied here by kit/bin/kit-sync
+# shellcheck disable=SC1091  # plugin.conf lives in the repository root
+. "$RDIR/plugin.conf"
+SUPPORT=${SUPPORT:-$REPO/issues}; MENU_EXTRA=${MENU_EXTRA:-}; AUTHOR=${AUTHOR:-$TITLE project}
+MORE=${MORE:-https://github.com/search?q=owner%3Aluuvasara+unraid&type=repositories}
+MORE_LABEL=${MORE_LABEL:-our Unraid plugins on GitHub}
 "$HERE/tests/run-tests.sh"
 php "$HERE/tests/status_test.php" "$HERE/src/usr/local/emhttp/plugins/synology-expansion" || { echo "FATAL: status page tests failed"; exit 1; }
 ST=$(mktemp -d); trap 'rm -rf "$ST"' EXIT
 cp -a "$HERE/src/." "$ST/"
+# the shared runtime, by copy: nothing on a server depends on another plugin or on the kit
+mkdir -p "$ST/$S/kit"
+cp "$KIT/runtime/about.js" "$KIT/runtime/about.css" "$KIT/runtime/changes.php" "$KIT/runtime/install-notes.sh" "$ST/$S/kit/"
+"$KIT/bin/changes-from-plg.sh" "$PLG" >"$ST/$S/kit/changes.txt"
+cp "$RDIR/LICENSE" "$ST/$S/LICENSE"
+TOPVER=$(sed -n '1s/^###//p' "$ST/$S/kit/changes.txt")
+[ "$TOPVER" = "$VER" ] || { echo "FATAL: <CHANGES> starts with $TOPVER, not $VER (add this version's changes first)"; exit 1; }
+SUBST=(-e "s|@@NAME@@|$NAME|g" -e "s|@@TITLE@@|$TITLE|g" -e "s|@@SUMMARY@@|$SUMMARY|g" -e "s|@@PARENT@@|$PARENT|g"
+       -e "s|@@MENU@@|$PARENT:$ABOUT_ORDER${MENU_EXTRA:+ $MENU_EXTRA}|g" -e "s|@@REPO@@|$REPO|g" -e "s|@@SUPPORT@@|$SUPPORT|g" -e "s|@@AUTHOR@@|$AUTHOR|g" -e "s|@@MORE@@|${MORE//&/\\&}|g" -e "s|@@MORE_LABEL@@|$MORE_LABEL|g")
+sed "${SUBST[@]}" "$KIT/runtime/about.page.in" >"$ST/$S/${PARENT}About.page"
+sed -i "s|@@TITLE@@|$TITLE|g" "$ST/$S/kit/install-notes.sh"
 n=0
 for d in "$HERE"/../out/*/; do
   kv=$(basename "$d"); ko=$d/synology_dx.ko
@@ -33,13 +51,23 @@ done
 [ $n -gt 0 ] || { echo "FATAL: no kernel builds in ../out"; exit 1; }
 find "$ST" -type d -exec chmod 755 {} +
 find "$ST" -type f -exec chmod 644 {} +
-chmod 755 "$ST"/$S/scripts/sdx-load
+chmod 755 "$ST"/$S/scripts/sdx-load "$ST"/$S/kit/install-notes.sh
 bash -n "$ST"/$S/scripts/sdx-load
 if command -v php >/dev/null; then
-  for f in "$ST"/$S/SynologyExpansion.page "$ST"/$S/include/*.php; do
-    LINT=$(php -l "$f" 2>&1) || { echo "FATAL: php -l failed: $LINT"; exit 1; }
+  for f in "$ST"/$S/*.page "$ST"/$S/include/*.php; do
+    LINT=$(php -d short_open_tag=1 -l "$f" 2>&1) || { echo "FATAL: php -l failed: $LINT"; exit 1; }
   done
 else echo "warning: php not found, page not linted"; fi
+# packages/ holds the current build and the one before it (right after a release the raw URL can still serve the previous .plg,
+# which must find its package); older ones are removed
+KEEP=$(for f in "$OUT"/synology-expansion-*-x86_64-1.txz; do
+         [ -e "$f" ] && [ "$f" != "$PKG" ] || continue
+         v=${f#"$OUT"/synology-expansion-}; printf '%s\t%s\n' "${v%-x86_64-1.txz}" "$f"
+       done | sort -V -k1,1 | tail -n 1 | cut -f2)
+for f in "$OUT"/synology-expansion-*-x86_64-1.txz; do
+  [ -e "$f" ] || continue
+  [ "$f" = "$KEEP" ] || rm -f "$f" "$f.md5"
+done
 rm -f "$PKG" "$PKG.md5"
 tar -C "$ST" --owner=root --group=root --numeric-owner --sort=name -cJf "$PKG" .
 ROOT=$(tar -tJvf "$PKG" | sed -n 1p)   # sed reads all input: head -1 + pipefail = SIGPIPE (exit 141)
@@ -65,4 +93,8 @@ for i, el in enumerate(doc.getElementsByTagName("INLINE")):
         print("INLINE", i, "has unexpanded entities"); sys.exit(1)
 print("plg INLINE blocks: bash -n OK (%d)" % len(doc.getElementsByTagName("INLINE")))
 PY
+{ echo "# Changelog"; echo
+  echo "Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file."; echo
+  "$KIT/bin/changes-from-plg.sh" "$PLG" | sed -e 's/^###/## /'
+} >"$RDIR/CHANGELOG.md"
 echo "built $PKG"; cat "$PKG.md5"; echo "synology-expansion.plg: &md5; = $MD5"

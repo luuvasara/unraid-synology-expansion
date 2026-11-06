@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Synology Expansion Unit Driver</title>
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="#1f3b57"/>
+  <rect x="21" y="21" width="214" height="214" rx="32" fill="none" stroke="#e2601b" stroke-width="8"/>
+  <rect x="56" y="52" width="144" height="58" rx="12" fill="#ffffff"/>
+  <g fill="#1f3b57"><rect x="68" y="66" width="26" height="30" rx="3"/><rect x="100" y="66" width="26" height="30" rx="3"/><rect x="132" y="66" width="26" height="30" rx="3"/></g>
+  <circle cx="180" cy="81" r="7" fill="#e2601b"/>
+  <path d="M128 110 V146" stroke="#ffffff" stroke-width="10" fill="none"/>
+  <rect x="56" y="146" width="144" height="58" rx="12" fill="#ffffff"/>
+  <g fill="#1f3b57"><rect x="68" y="160" width="26" height="30" rx="3"/><rect x="100" y="160" width="26" height="30" rx="3"/><rect x="132" y="160" width="26" height="30" rx="3"/></g>
+  <circle cx="180" cy="175" r="7" fill="#e2601b"/>
+</svg>

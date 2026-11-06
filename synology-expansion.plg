@@ -1,12 +1,12 @@
 <?xml version='1.0' standalone='yes'?>
 <!DOCTYPE PLUGIN [
   <!ENTITY name    "synology-expansion">
-  <!ENTITY version "2026.10.26c">
+  <!ENTITY version "2026.11.06a">
   <!ENTITY gitURL  "https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main">
   <!ENTITY pluginURL "&gitURL;/synology-expansion.plg">
   <!ENTITY pkg     "synology-expansion-&version;-x86_64-1.txz">
   <!ENTITY pkgURL  "&gitURL;/packages/&pkg;">
-  <!ENTITY md5     "af4449e5926f3c268757565577737789">
+  <!ENTITY md5     "4c31719ae492bb75dea5ea794be5d58e">
 ]>
 <!-- Written: 2026-10-25. "Synology Expansion Unit Driver": kernel module synology_dx for Synology expansion
      units on the 88SM9705 port multiplier (tested: DX1215), one build per Unraid kernel inside the package
@@ -19,6 +19,10 @@
 <PLUGIN name="&name;" author="synology-hardware project" version="&version;" min="7.0.0" launch="Utilities/SynologyExpansion" pluginURL="&pluginURL;">
 
 <CHANGES>
+###2026.11.06a
+- The page under Utilities now has tabs: Status (what it showed before) and a new About tab with the installed version and the latest changes, links, the author and the licence. Install and update now print the latest changes in a box.
+- Screenshots in the README, and a link to the companion plugin, Synology Hardware, in the README and on the About tab. The driver is unchanged (synology_dx 0.6.1).
+
 ###2026.10.26c
 - Published: install and update from GitHub (https://github.com/luuvasara/unraid-synology-expansion). The .plg has its pluginURL, so Unraid's update check sees new versions; the package is downloaded from the repository's packages/ folder and checked against its MD5 before it is installed. Driver unchanged (synology_dx 0.6.1).
 
@@ -57,8 +61,18 @@
 <!-- pre-install: dirs, version-preserving cleanup of old packages on flash -->
 <FILE Run="/bin/bash">
 <INLINE>
-mkdir -p /boot/config/plugins/&name;
-ls /boot/config/plugins/&name;/&name;-*-x86_64-1.txz 2>/dev/null | grep -v '&version;' | xargs -r rm -f
+mkdir -p /boot/config/plugins/&name; /var/run/&name;
+OLD=
+for f in /var/log/packages/&name;-*-x86_64-1; do
+  if [ -e "$f" ]; then OLD=${f##*/&name;-}; OLD=${OLD%-x86_64-1}; fi
+done
+if [ -n "$OLD" ]; then echo "update $OLD"
+elif [ -e /boot/config/plugins/&name;.plg ]; then echo boot
+else echo fresh
+fi &gt;/var/run/&name;/install-from
+for f in /boot/config/plugins/&name;/&name;-*-x86_64-1.txz; do
+  case $f in */&name;-&version;-x86_64-1.txz) ;; *) if [ -f "$f" ]; then rm -f "$f"; fi ;; esac
+done
 </INLINE>
 </FILE>
 
@@ -75,6 +89,11 @@ ls /boot/config/plugins/&name;/&name;-*-x86_64-1.txz 2>/dev/null | grep -v '&ver
 chmod 755 /usr/local/emhttp/plugins/&name;/scripts/sdx-load
 setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;
 echo "synology-expansion: loader started in the background (syslog tag synology-expansion, status: /usr/local/emhttp/plugins/&name;/scripts/sdx-load status)"
+MODE=; OLD=
+read -r MODE OLD 2&gt;/dev/null &lt;/var/run/&name;/install-from
+FIRST_RUN="Utilities, Synology Expansion Unit Driver says whether the driver loaded. Install the Synology Hardware plugin too for fan control." \
+  /usr/local/emhttp/plugins/&name;/kit/install-notes.sh "&version;" "$MODE" "$OLD" || true
+rm -f /var/run/&name;/install-from
 exit 0
 </INLINE>
 </FILE>
@@ -86,7 +105,7 @@ exit 0
 removepkg &name;-&version;-x86_64-1
 rm -rf /var/run/&name;
 rm -f /boot/config/plugins/&name;/&pkg;
-echo "synology-expansion removed."
+echo "synology-expansion removed. Settings are kept in /boot/config/plugins/&name;/ (delete that folder to forget them)."
 exit 0
 </INLINE>
 </FILE>
