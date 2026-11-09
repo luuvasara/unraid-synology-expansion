@@ -43,7 +43,7 @@ It never blocks the boot, checks the kernel build (sha256, vermagic) before load
 
 ## Screenshots
 
-Rendered from the page code with made-up test data, not on a real server.
+Rendered from the page code with example data, not on a real server.
 
 Settings, Utilities, Synology Expansion Unit Driver, Status tab: the verdict and what was checked.
 
