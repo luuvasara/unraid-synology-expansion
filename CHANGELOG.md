@@ -2,6 +2,9 @@
 
 Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file.
 
+## 2026.11.20a
+- Standby detection: an expansion unit that is connected and has mains power but is switched off is now reported as such, in blue: "DX1215 connected, but switched off (standby)", with what to do (press the unit's power button). Before, the page said "found and responding" in green while every disk in the unit was missing from Unraid. How it is detected: the unit's master port multiplier still answers in standby and identifies the unit, and its power bit (status page 2 bit 5) reads 0; measured on the DS2415+/DX1215 on 2026-11-20, where only 1 of the 4 port multipliers answered and no disk was visible (switched on: 4 port multipliers, power bit 1). The check list says how many port multipliers have no power, the Power finding says standby, and the DX1215 bay table is replaced by a note, since no bay can be read. Driver unchanged (synology_dx 0.6.1).
+
 ## 2026.11.06a
 - The page under Utilities now has tabs: Status (what it showed before) and a new About tab with the installed version and the latest changes, links, the author and the licence. Install and update now print the latest changes in a box.
 - Screenshots in the README, and a link to the companion plugin, Synology Hardware, in the README and on the About tab. The driver is unchanged (synology_dx 0.6.1).

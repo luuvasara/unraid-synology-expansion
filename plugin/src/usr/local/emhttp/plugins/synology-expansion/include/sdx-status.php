@@ -10,6 +10,8 @@
  * in it (/sys/block/sdX/device -> ataN [+ target channel]), green on/off (ds/<pci>/leds_enabled, hostN/led_mask),
  * orange (ds/<pci>/fault_mask bit port, needs ds/pch_led_enable = 1; hostN/fault bit port) and the health verdict
  * of the Synology Hardware plugin's daemon, which owns the orange policy (/var/run/synology-hardware/leds).
+ * 2026.11.20a: standby (sdx_standby): master port multiplier answers, unit/power_on = 0 -> blue verdict, see the function.
+ * 2026.11.20a: standby (sdx_standby): master port multiplier answers, unit/power_on = 0 -> blue verdict, see the function.
  * Tests: tests/status_test.php (fixture states). */
 
 /* DS2415+ bay of port 0 per 88SE9215 (4 x controller index; confirmed by blink count 2026-10-26) */
@@ -127,7 +129,19 @@ function sdx_bays(array $s): array {
   return $B;
 }
 
-/* [level green|orange|red, headline, reason] */
+/* How many port multipliers each unit model has when it is switched on (DX1215: 4 x 88SM9705, 3 bays each). */
+const SDX_UNIT_PMPS = ['DX1215' => 4];
+
+/* 2026.11.20a: standby = the unit has mains power and its cable is connected, but it is switched off. Its master port
+ * multiplier still answers and identifies the unit, and the power bit (status page 2 bit 5) reads 0; the other port
+ * multipliers and every bay are unpowered. Measured on the DS2415+/DX1215 on 2026-11-20: one PMP (ata19, EMID 0, ID 0x13),
+ * page 2 = 0x10, no disk; switched on, the same unit shows four PMPs and page 2 = 0x3c (power bit 1). */
+function sdx_standby(array $s): bool {
+  $u = $s['unit']; $m = $u['master'] ?? '';
+  return $s['loaded'] && $m !== '' && $m !== 'none' && $m !== 'ambiguous' && ($u['power_on'] ?? '') === '0';
+}
+
+/* [level green|blue|orange|red, headline, reason] */
 function sdx_verdict(array $s): array {
   $u = $s['unit']; $r = $s['result'];
   if (!$s['loaded']) {
@@ -144,6 +158,11 @@ function sdx_verdict(array $s): array {
   $f1 = ($u['fan1_fail'] ?? '0') === '1'; $f2 = ($u['fan2_fail'] ?? '0') === '1';
   if ($f1 || $f2)
     return ['red', 'Driver loaded: FAN ALARM on the ' . ($u['model'] ?? 'unit'), 'The unit reports ' . ($f1 && $f2 ? 'both fans' : ($f1 ? 'fan 1' : 'fan 2')) . ' as failed (stopped or blocked). Check the fans at the back of the unit.' . (($u['stop_test'] ?? '-') === 'active' ? ' A fan stop test is running right now, which causes this on purpose.' : '')];
+  if (sdx_standby($s))
+    return ['blue', ($u['model'] ?? 'Expansion unit') . ' connected, but switched off (standby)',
+            'The unit has mains power and its cable is connected: its master port multiplier answers and identifies the unit, and its power bit reads 0. '
+            . 'In standby the bays and the other port multipliers have no power, so no disk in the unit is visible to Unraid (ex.: an array with disks in the unit lists them as missing). '
+            . 'Press the power button on the front of the unit to switch it on.'];
   if (isset($s['checks']['oldplugin']))
     return ['orange', 'Driver loaded, but the old synology-dx plugin is still installed', 'Remove it (Plugins, synology-dx, Remove): both plugins load the same driver, and removing the old one later unloads it.'];
   if (($s['checks']['pch']['state'] ?? '') === 'fail' || ($s['checks']['ds_leds']['state'] ?? '') === 'fail' || ($s['checks']['dx_leds']['state'] ?? '') === 'fail')
@@ -177,7 +196,9 @@ function sdx_checklist(array $s): array {
   if ($hosts) {
     $h0 = reset($hosts);
     $chip = (($h0['vendor'] ?? '') === '0x1b4b' && ($h0['device'] ?? '') === '0x9705') ? 'Marvell 88SM9705' : sdx_h(($h0['vendor'] ?? '?') . ':' . ($h0['device'] ?? '?'));
-    $L[] = ['ok', 'Port multipliers of the expansion unit found', count($hosts) . ' (' . sdx_ata_range($hosts) . ', ' . $chip . ' rev ' . sdx_h($h0['rev'] ?? '?') . ', ' . sdx_h($h0['ports'] ?? '?') . ' ports each)'];
+    $want = SDX_UNIT_PMPS[$u['model'] ?? ''] ?? 0;
+    $L[] = ['ok', 'Port multipliers of the expansion unit found', count($hosts) . ' (' . sdx_ata_range($hosts) . ', ' . $chip . ' rev ' . sdx_h($h0['rev'] ?? '?') . ', ' . sdx_h($h0['ports'] ?? '?') . ' ports each)'
+            . (sdx_standby($s) && $want > count($hosts) ? ' <span class="grey-text">(a ' . sdx_h($u['model']) . ' that is switched on has ' . $want . '; the other ' . ($want - count($hosts)) . ' have no power in standby)</span>' : '')];
   } else {
     $L[] = [$st($x), 'Port multipliers of the expansion unit found', $x ? ($x['state'] === 'ok' ? 'SCSI hosts ' . sdx_h($x['value']) : sdx_h($x['value'])) : 'not checked'];
   }
@@ -216,7 +237,9 @@ function sdx_findings(array $s): array {
   $F[] = ['Fan level', sdx_h($lvl[$u['fan_level']] ?? $u['fan_level']), 'Bits 1:0 of status page 4; written and read back on this unit (experiments/2026-10-25-synology-dx-phase2b/RESULT.md). Set by the Synology Hardware plugin, or by hand in /sys/kernel/synology_dx/unit/fan_level'];
   $F[] = ['Fan 1', $al($u['fan1_fail'] ?? '0'), 'Page 2 bit 0; a stopped fan set it within 5 s (phase2b RESULT.md)'];
   $F[] = ['Fan 2', $al($u['fan2_fail'] ?? '0'), 'Page 2 bit 1; same test'];
-  $F[] = ['Power', ($u['power_on'] ?? '') === '1' ? 'on' : sdx_h('bit = ' . ($u['power_on'] ?? '?')), 'Page 2 bit 5 (Synology: IsPowerOn); ' . $spec];
+  $po = $u['power_on'] ?? '?';
+  $F[] = ['Power', $po === '1' ? 'on' : ($po === '0' ? '<span class="blue-text">standby: connected and has mains power, but switched off</span> <span class="grey-text">(bit 0)</span>' : sdx_h('bit = ' . $po)),
+          'Page 2 bit 5 (Synology: IsPowerOn). Measured on this unit: 1 when switched on, 0 in standby (2026-11-20), where only the master port multiplier answers'];
   $F[] = ['PSU 1 / PSU 2 bits', sdx_h(($u['psu1'] ?? '?') . ' / ' . ($u['psu2'] ?? '?')) . ' <span class="grey-text">meaning not yet confirmed</span>', 'Page 2 bits 6 and 7 (Synology: RedundantPowerStatGet). The DX1215 has one PSU and both read 0, so which value means "OK" is not known yet (experiments/2026-10-25-synology-dx-phase2a/RESULT.md)'];
   $sw = $u['switch_mode'] ?? '?';
   $F[] = ['Rear DEFAULT/MANUAL switch', ($sw === '1' ? 'DEFAULT' : ($sw === '0' ? 'MANUAL' : 'unknown')) . ' <span class="grey-text">(bit ' . sdx_h($sw) . ')</span>', 'Page 3 bit 0 (Synology: SwitchModeGet). Verified at the box on 2026-10-26: the switch on DEFAULT reads 1 (MANUAL = 0 follows; not toggled)'];
@@ -268,6 +291,7 @@ function sdx_bays_html(array $s): string {
       . ($s['health_at'] !== null ? '(policy ' . sdx_h($s['health_policy'] ?: '?') . ', last evaluated ' . $age . ' s ago)' : '<span class="orange-text">(no health record: the Synology Hardware plugin is not running or not installed, so orange is never set)</span>')
       . '. Bay numbers as Synology prints them, confirmed at the box by blink count.</p>';
   foreach (['ds' => 'DS2415+ internal bays', 'dx' => 'DX1215 bays'] as $box => $title) {
+    if ($box === 'dx' && sdx_standby($s)) { $o .= '<p class="grey-text">' . $title . ': the unit is switched off (standby), so its bays have no power; no disk or LED state can be read.</p>'; continue; }
     if (!$B[$box]) { $o .= '<p class="grey-text">' . $title . ': ' . ($box === 'ds' ? 'no 88SE9215 attached by the driver' : 'no expansion unit') . '.</p>'; continue; }
     $o .= '<table class="unraid sdx-table sdx-bays"><thead><tr><td>' . $title . '</td><td>Disk</td><td>Green</td><td>Orange</td><td>Health (Synology Hardware)</td></tr></thead><tbody>';
     foreach ($B[$box] as [, $bay, $dev, $gr, $or, $why])

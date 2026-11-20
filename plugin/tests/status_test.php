@@ -24,7 +24,7 @@ function state(string $name, array $o = []): array {
   if ($o['loaded'] ?? false) {
     put("$r/sys/module/synology_dx/version", "0.4.0\n");
     put("$r/sys/kernel/synology_dx/unit/summary", $o['unit'] ?? UNIT);
-    foreach ([18, 19, 20, 21] as $i => $h) {
+    foreach ($o['hosts'] ?? [18, 19, 20, 21] as $i => $h) {
       $d = "$r/sys/kernel/synology_dx/host$h";
       put("$d/summary", "host $h\nata " . ($h + 1) . "\ncycles 1\nnot_quiet 0\nvendor 0x1b4b\ndevice 0x9705\nspec 1.2\nrev 160\nports 6\nfeat 0xd/0x1f\nlast_error -\n");
       put("$d/ata_port", "ata" . ($h + 1) . "\n"); put("$d/emid", "$i\n"); put("$d/unique", "0x13\n");
@@ -141,6 +141,22 @@ $B = sdx_bays($s);
 ok('leds off: green off everywhere, settings read as 0, no-daemon note', $B['ds'][1][3] === 'off' && $B['dx'][8][3] === 'off' && $s['cfg'] === ['DS_LEDS' => '0', 'DX_LEDS' => '0'] && $has($h, 'no health record'), json_encode([$s['cfg'], $B['ds'][1]]));
 [$s] = state('leds-cfg-default', ['loaded' => true, 'leds' => true, 'checks' => $chk]);
 ok('no settings file: both LED settings default to on', $s['cfg'] === ['DS_LEDS' => '1', 'DX_LEDS' => '1'], json_encode($s['cfg']));
+
+// 11 (2026.11.20a) standby: the unit is switched off but has mains power. Values as measured on the DS2415+/DX1215 on 2026-11-20:
+// one port multiplier (host18/ata19, EMID 0, ID 0x13), power_on 0, no disk behind it.
+$STBY = "host18 emid 0 unique 0x13\nmaster host18\nunique 0x13\nmodel DX1215\nfan_level middle\nfan_code 1\nfan_fail 0\nfan1_fail 0\nfan2_fail 0\npower_on 0\npsu1 0\npsu2 0\nswitch_mode 1\nload_code 0\nstop_test -\ncache_age_s 3\nlast_error -\n";
+[$s, $h, $v] = state('standby', ['loaded' => true, 'hosts' => [18], 'unit' => $STBY, 'checks' => str_replace('18,19,20,21', '18', CHECKS_OK)]);
+ok('standby: sdx_standby() true', sdx_standby($s) === true);
+ok('standby: blue verdict naming the model, says switched off and how to switch on', $v[0] === 'blue' && $v[1] === 'DX1215 connected, but switched off (standby)' && $has($v[2], 'power bit reads 0') && $has($v[2], 'Press the power button'), json_encode($v));
+ok('standby: blue orb, not the green "found and responding"', $has($h, 'blue-orb') && $has($h, '<b class="blue-text">DX1215 connected, but switched off (standby)</b>') && !$has($h, 'found and responding'), $h);
+ok('standby: port multiplier line says 1 found and that 3 more have no power', $has($h, '>1 (ata19, Marvell 88SM9705') && $has($h, 'switched on has 4; the other 3 have no power in standby'), $h);
+ok('standby: Power finding says standby, DX bay table replaced by a note', $has($h, 'standby: connected and has mains power, but switched off') && $has($h, 'DX1215 bays: the unit is switched off (standby)') && !$has($h, '<td>DX1215 bays</td>'), $h);
+[$s, $h, $v] = state('on-again', ['loaded' => true, 'checks' => CHECKS_OK]);
+ok('switched on: sdx_standby() false, green verdict, no "switched off" text, DX bay table shown', sdx_standby($s) === false && $v[0] === 'green' && !$has($h, 'switched off') && $has($h, '<td>DX1215 bays</td>'), json_encode($v));
+[$s, $h, $v] = state('power-unreadable', ['loaded' => true, 'unit' => str_replace("power_on 1\n", "", UNIT), 'checks' => CHECKS_OK]);
+ok('power bit missing: not called standby', sdx_standby($s) === false && $v[0] === 'green', json_encode($v));
+[$s, $h, $v] = state('standby-no-master', ['loaded' => true, 'hosts' => [18], 'unit' => str_replace("master host18", "master none", $STBY), 'checks' => CHECKS_OK]);
+ok('no master: "not identified" wins over standby', sdx_standby($s) === false && $v[0] === 'orange' && $has($v[1], 'not identified'), json_encode($v));
 
 ok('no PHP notices or warnings', !$warnings, implode('; ', $warnings));
 echo $fails ? "status_test: $fails failure(s)\n" : "status_test: OK\n";
