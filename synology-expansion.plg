@@ -6,7 +6,7 @@
   <!ENTITY pluginURL "&gitURL;/synology-expansion.plg">
   <!ENTITY pkg     "synology-expansion-&version;-x86_64-1.txz">
   <!ENTITY pkgURL  "&gitURL;/packages/&pkg;">
-  <!ENTITY md5     "db89b30c0ea60a082f61be9762ef5d77">
+  <!ENTITY md5     "63aeae5ec2659a21af85a8e65e627900">
 ]>
 <!-- Written: 2026-10-25. "Synology Expansion Unit Driver": kernel module synology_dx for Synology expansion
      units on the 88SM9705 port multiplier (tested: DX1215), one build per Unraid kernel inside the package
@@ -20,7 +20,7 @@
 
 <CHANGES>
 ###2026.12.07a
-- Driver build for kernel 6.18.64-Unraid (Unraid 7.3.6 LTS), next to the 6.18.58-Unraid build for 7.3.4. Before, on 7.3.6 the loader found no build for the running kernel and loaded nothing (syslog and a notification said so), so fan level, alarms and bay LEDs were not available. Built the same way as the first: kernel.org 6.18.64 and the kernel recipe from the 7.3.6 release; the built kernel has the same address for every function as the release's System.map. Driver unchanged (synology_dx 0.6.1). Tested on the DS2415+ under 7.3.6: the loader loads it and finds the expansion unit.
+- Driver builds for kernels 6.18.64-Unraid (Unraid 7.3.6 LTS and 7.4.1) and 6.18.60-Unraid (7.3.5 and 7.4.0), next to the 6.18.58-Unraid build for 7.3.4. Before, on these releases the loader found no build for the running kernel and loaded nothing (syslog and a notification said so), so fan level, alarms and bay LEDs were not available. Built the same way as the first: the kernel.org source and the kernel recipe from the release; each built kernel has the same address for every function as the release's System.map, and releases with the same kernel version have byte-identical recipes (7.4.1 = 7.3.6, 7.4.0 = 7.3.5). Driver unchanged (synology_dx 0.6.1). Tested on the DS2415+ under 7.3.6: the loader loads it and finds the expansion unit; the 6.18.60 build is not tested on hardware.
 - README: a table of the Unraid versions and kernels that have a build.
 
 ###2026.12.04a
