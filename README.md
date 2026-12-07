@@ -34,8 +34,8 @@ use the same chip and are untested.
 | 7.3.6 (LTS), 7.4.1 | 6.18.64-Unraid | yes, tested on the DS2415+ under 7.3.6 |
 
 Each build is made from the kernel.org source and Lime Technology's kernel recipe of that
-release, and every function address of the built kernel matches the release's own
-`System.map`. Releases that share a kernel version also share the recipe: 7.4.1's is
+release. For the 6.18.60 and 6.18.64 builds, every function address of the built kernel was
+compared with the release's own `System.map`, and all match. Releases that share a kernel version also share the recipe: 7.4.1's is
 byte-identical to 7.3.6's, and 7.4.0's to 7.3.5's. The releases and their checksums are listed
 at https://releases.unraid.net/json.
 
