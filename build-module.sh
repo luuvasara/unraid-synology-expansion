@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Build synology_dx.ko against the prepared 6.18.58-Unraid tree (run build-tree.sh first).
+# Build synology_dx.ko against the prepared <KV>-Unraid tree (KV=6.18.58 default) (run build-tree.sh first).
 # Runs tests/check-readonly.sh before and after. Output: out/<kernelrelease>/synology_dx.ko
 # Written: 2026-10-25.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 B=$HERE/build
-TREE=$B/linux-6.18.58
+KV=${KV:-6.18.58}
+TREE=$B/linux-$KV
 IMG=synology-dx-build:gcc16.2.0
-KR=6.18.58-Unraid
-WANT_VERMAGIC="6.18.58-Unraid SMP preempt mod_unload "
+KR=$KV-Unraid
+WANT_VERMAGIC="$KR SMP preempt mod_unload "
 
 "$HERE/tests/check-readonly.sh" src
 rm -rf "$B/mod" && mkdir -p "$B/mod" && cp "$HERE"/src/{synology_dx.c,sdx_gpio.h,Kbuild} "$B/mod/"

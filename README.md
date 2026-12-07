@@ -24,8 +24,18 @@ fan policy lives in the companion plugin,
 [Synology Hardware](https://github.com/luuvasara/unraid-synology-hardware), which reads this
 driver. Both are maintained and hosted here; they are not part of synodeb.
 
-Status: experimental. Developed and tested on one DS2415+ with one DX1215, Unraid 7.3.4
-(kernel 6.18.58-Unraid). The RX1214 and RX413 use the same chip and are untested.
+Status: experimental. Developed and tested on one DS2415+ with one DX1215. The RX1214 and RX413
+use the same chip and are untested.
+
+| Unraid | Kernel | Driver build |
+|---|---|---|
+| 7.3.4 | 6.18.58-Unraid | yes, tested on the DS2415+ |
+| 7.3.6 (LTS) | 6.18.64-Unraid | yes, tested on the DS2415+ |
+| 7.3.5, 7.4.0 | 6.18.60-Unraid | no |
+
+Each build is made from the kernel.org source and Lime Technology's kernel recipe of that
+release, and every function address of the built kernel matches the release's own
+`System.map`.
 
 ## What it exposes
 
@@ -104,7 +114,7 @@ hardware.
 On a build host, never on the NAS. `build-tree.sh` lists its inputs (kernel.org tarball,
 the Unraid kernel recipe of the matching release) in its header.
 
-    ./build-tree.sh && ./build-module.sh   # only if src/ changed or for a new kernel
+    KV=6.18.64 ./build-tree.sh && KV=6.18.64 ./build-module.sh   # for a new kernel or if src/ changed
     cd plugin && ./build.sh                # runs the tests; bump &version; in the .plg first
 
 ## How this repository is kept in sync

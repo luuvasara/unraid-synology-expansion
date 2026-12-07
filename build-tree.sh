@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare the exact 6.18.58-Unraid kernel build tree for out-of-tree modules (on the build host, never
+# Prepare the exact <KV>-Unraid kernel build tree (KV=6.18.58 default; KV=6.18.64 ./build-tree.sh) for out-of-tree modules (on the build host, never
 # on the NAS). Written: 2026-10-25.
 #
 # Inputs (all under synology-dx/build/, gitignored):
@@ -14,7 +14,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 B=$HERE/build
-KV=6.18.58
+KV=${KV:-6.18.58}
 RECIPE=$B/recipe/src/linux-$KV-Unraid
 TREE=$B/linux-$KV
 IMG=synology-dx-build:gcc16.2.0
@@ -36,7 +36,7 @@ if [ ! -f "$TREE/.prepared" ]; then
   for p in "$RECIPE"/*.patch; do
     echo "== $(basename "$p")"
     patch -p1 --forward --no-backup-if-mismatch < "$p" || echo "!! $(basename "$p") did not apply cleanly (see above)"
-  done 2>&1 | tee "$B/patches.log"
+  done 2>&1 | tee "$B/patches-$KV.log"
   cp "$RECIPE"/drivers/md/* drivers/md/
   cp "$RECIPE/config" .config
   touch .prepared
@@ -47,8 +47,8 @@ run() { docker run --rm --user "$(id -u):$(id -g)" -v "$B:$B" -w "$TREE" "$IMG" 
 run gcc --version | head -1
 run make -s olddefconfig
 # Only the toolchain-probe lines may differ from Limetech's config.
-diff <(grep -v '^#' "$RECIPE/config" | sort) <(grep -v '^#' "$TREE/.config" | sort) > "$B/config.diff" || true
-echo "config diff vs Limetech (empty = identical):"; cat "$B/config.diff"
+diff <(grep -v '^#' "$RECIPE/config" | sort) <(grep -v '^#' "$TREE/.config" | sort) > "$B/config-$KV.diff" || true
+echo "config diff vs Limetech (empty = identical):"; cat "$B/config-$KV.diff"
 run make -s -j"$(nproc)" modules_prepare
 echo "kernelrelease: $(run make -s kernelrelease)"
 
@@ -60,5 +60,7 @@ if [ "${NO_VMLINUX:-0}" != 1 ]; then
   # Module.symvers for vmlinux only (no modules built): vmlinux.symvers is what modpost writes.
   [ -f Module.symvers ] || cp vmlinux.symvers Module.symvers 2>/dev/null || true
   if cmp -s System.map "$RECIPE/System.map"; then echo "System.map: IDENTICAL to Limetech's";
-  else echo "System.map: DIFFERS"; diff "$RECIPE/System.map" System.map | head -20; fi
+  else echo "System.map: DIFFERS (expected: kallsyms tables and CSWTCH data only)"; { diff "$RECIPE/System.map" System.map || true; } | head -20
+    awk '$2 ~ /^[tT]$/' "$RECIPE/System.map" | sort > "$B/text-limetech-$KV"; awk '$2 ~ /^[tT]$/' System.map | sort > "$B/text-ours-$KV"
+    if cmp -s "$B/text-limetech-$KV" "$B/text-ours-$KV"; then echo "text symbols: all $(wc -l < "$B/text-ours-$KV") at the same address"; else echo "FAIL: text symbols differ"; exit 1; fi; fi
 fi

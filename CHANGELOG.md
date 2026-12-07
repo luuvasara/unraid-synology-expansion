@@ -2,6 +2,10 @@
 
 Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file.
 
+## 2026.12.07a
+- Driver build for kernel 6.18.64-Unraid (Unraid 7.3.6 LTS), next to the 6.18.58-Unraid build for 7.3.4. Before, on 7.3.6 the loader found no build for the running kernel and loaded nothing (syslog and a notification said so), so fan level, alarms and bay LEDs were not available. Built the same way as the first: kernel.org 6.18.64 and the kernel recipe from the 7.3.6 release; the built kernel has the same address for every function as the release's System.map. Driver unchanged (synology_dx 0.6.1). Tested on the DS2415+ under 7.3.6: the loader loads it and finds the expansion unit.
+- README: a table of the Unraid versions and kernels that have a build.
+
 ## 2026.12.04a
 - The plugin file names its issue tracker (support=), and the README starts with the plugin's name in bold (**Synology Expansion Unit Driver**), the form plugin managers such as Plugin Deck read as the plugin's title; before, they showed the file name synology-expansion. Nothing else changed.
 
