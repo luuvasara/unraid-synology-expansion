@@ -164,7 +164,7 @@ Hardware steps: `RUNBOOK-phase2a.md`.
 | `tests/check-readonly.sh` | write guard. Source: one PMP READ and one PMP WRITE taskfile, the write only in `sdx_pmp_write_checked()` with its guard before the taskfile, call sites only with the GPIO registers and named values, `SDX_R_SEL` always ORs W_CTL, no other write/reset primitive. Object: allowlisted imports, the 0xe8 command store only in `sdx_pmp_write_checked`, which must contain the guard constants 0x3a0, 0x3a4, 0xfffff, 0xfc7c0, 0xfff17fff, 0x4000; positive control on the 0xe4 store |
 | `tests/test-encoding.c` | userspace check of the encoding (run by build-module.sh) |
 | `tests/test-check-can-fail.sh [--ko]` | source and encoding mutants (and object mutants built in docker with `--ko`) must all be rejected; makes `build/mutants/` itself and ends with how many it made |
-| `tests/test-build-scripts.sh` | the test and build scripts themselves, each run in a scratch copy (run by `plugin/build.sh`) |
+| `tests/test-build-scripts.sh` | the test scripts and `build-tree.sh` themselves, each run in a scratch copy with stand-in inputs (run by `plugin/build.sh`) |
 | `RUNBOOK-phase1.md`, `RUNBOOK-phase2a.md`, `RUNBOOK-phase2b.md` | hardware steps for the box |
 
 ## Build (build host only, never on the NAS)
@@ -173,7 +173,8 @@ Hardware steps: `RUNBOOK-phase2a.md`.
    gregkh's signature on the tar, both checked).
 2. Limetech recipe: `unsquashfs` of the 7.3.4 `bzmodules` (`src/linux-6.18.58-Unraid`) into
    `build/recipe/`; sha256 of every file equals `/usr/src/linux-6.18.58-Unraid` on the box.
-3. `./build-tree.sh`: applies the patches, `config` -> `.config`, `olddefconfig`,
+3. `./build-tree.sh`: applies the patches (it stops if one does not fit; one whose changes are
+   already in the tarball is named in `build/patches-<KV>.log` and passed over), `config` -> `.config`, `olddefconfig`,
    `modules_prepare`, then `vmlinux` for `Module.symvers` and a System.map that is compared with
    Limetech's.
 4. `./build-module.sh`; `tests/test-check-can-fail.sh`.

@@ -9,6 +9,7 @@
 #                                  /usr/src/linux-6.18.58-Unraid on the box.
 # Output: build/linux-6.18.58/ with .config, modules_prepare done, and (unless NO_VMLINUX=1)
 #         vmlinux + Module.symvers, whose System.map is compared to Limetech's.
+#         build/patches-<KV>.log: what each recipe patch did. A patch that does not fit stops the script.
 #
 # Compiler: docker gcc:16.2.0 (the box kernel says "gcc (GCC) 16.2.0, GNU ld (GNU Binutils) 2.47").
 set -euo pipefail
@@ -33,10 +34,28 @@ if [ ! -f "$TREE/.prepared" ]; then
   rm -rf "$TREE"
   tar -C "$B" -xf "$B/dl/linux-$KV.tar.xz"
   cd "$TREE"
+  # Every recipe patch must be in the tree before it counts as prepared. Each one is tried with --dry-run first, so
+  # nothing is applied in part. A patch whose changes are already there (its reverse fits) is named and passed
+  # over. One that fits neither way goes into patches-$KV.failed and stops the script below, before .prepared.
+  # (The loop runs in the pipe's subshell, hence the file.)
+  : > "$B/patches-$KV.failed"
   for p in "$RECIPE"/*.patch; do
-    echo "== $(basename "$p")"
-    patch -p1 --forward --no-backup-if-mismatch < "$p" || echo "!! $(basename "$p") did not apply cleanly (see above)"
+    [ -e "$p" ] || { echo "== no patches in $RECIPE"; break; }
+    n=$(basename "$p"); echo "== $n"
+    if patch -p1 --forward --dry-run -s < "$p" >/dev/null; then
+      patch -p1 --forward --no-backup-if-mismatch < "$p" || echo "$n" >> "$B/patches-$KV.failed"
+    elif patch -p1 -R -f --dry-run -s < "$p" >/dev/null; then
+      echo "-- $n is already in linux-$KV: nothing to apply"
+    else
+      patch -p1 --forward --dry-run < "$p" || true
+      echo "!! $n does not fit linux-$KV"; echo "$n" >> "$B/patches-$KV.failed"
+    fi
   done 2>&1 | tee "$B/patches-$KV.log"
+  if [ -s "$B/patches-$KV.failed" ]; then
+    echo "FAIL: recipe patch(es) that do not fit linux-$KV: $(tr '\n' ' ' < "$B/patches-$KV.failed")- tree not prepared, see $B/patches-$KV.log"
+    exit 1
+  fi
+  rm -f "$B/patches-$KV.failed"
   cp "$RECIPE"/drivers/md/* drivers/md/
   cp "$RECIPE/config" .config
   touch .prepared
