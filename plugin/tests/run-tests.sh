@@ -213,6 +213,20 @@ suite() {
     run load
     [ "$(hosts_arg)" = hosts=18,19,20,21,23 ] && ok "fifth port multiplier, $v -> kept in hosts=" || bad "fifth port multiplier, $v: $(hosts_arg)"
   done
+  # 25 this build is loaded, on fewer hosts than have a port multiplier now (ex. loaded with the unit in standby, where one
+  #    answers, then switched on: four): said in the result line the page prints, the status and the log; nothing is reloaded
+  same() { fixture; mkdir -p "$W/sys/module/synology_dx/parameters"; echo "$SRCV" > "$W/sys/module/synology_dx/srcversion"; echo "$1" > "$W/sys/module/synology_dx/parameters/hosts"; }
+  res() { sed -n 's/^result	already_loaded	//p' "$W/run/checks" 2>/dev/null; }
+  same 18; run load
+  [ -z "$(calls insmod)" ] && [ -z "$(calls rmmod)" ] && [ -z "$(calls notify)" ] && [ "$RC" = 0 ] \
+    && res | grep -q 'is loaded on hosts 18; port multipliers are now also on 19,20,21, and the driver does not serve those .*sdx-load unload.*sdx-load load.*or reboot' \
+    && grep -q 'now also on 19,20,21' "$W/logger.calls" && grep -q 'on hosts 18, not on 19,20,21: reload the driver or reboot' "$W/run/status" \
+    && ok "loaded on host 18, port multipliers now on 18-21 -> said with what to do, no rmmod, no insmod" || bad "more hosts than at load: result='$(res)' status='$(cat "$W/run/status" 2>/dev/null)' rmmod='$(calls rmmod)' insmod='$(calls insmod)'"
+  # 26 controls: the same hosts as at load, and fewer than at load (the unit went to standby): no remark
+  same 18,19,20,21; run load
+  [ "$(res)" = "synology_dx 0.6.1 already loaded" ] && ok "loaded on the hosts that are there now -> plain 'already loaded'" || bad "same hosts: result='$(res)'"
+  same 18,19,20,21; rm -rf "$W"/sys/class/ata_link/link{20,21,22}.*; run load
+  [ "$(res)" = "synology_dx 0.6.1 already loaded" ] && ok "fewer port multipliers now than at load -> plain 'already loaded'" || bad "fewer hosts: result='$(res)'"
 }
 # the plugin file starts the loader detached (setsid, background, no terminal), so nothing the loader waits for holds up the boot
 grep -qxF 'setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;' "$ROOT/synology-expansion.plg" \
@@ -243,6 +257,8 @@ mutant lock_no_limit 's/flock -w "\$LOCK_WAIT" 9/flock 9/'
 mutant lock_to_notify 's/ -i "warning" >\/dev\/null 2>&1 9>&-$/ -i "warning" >\/dev\/null 2>\&1/'
 mutant no_pmp_id   's/^    if \[\[ \$id =~ \^\[0-9a-f\]\{8\}\$ \]\] && \[ "\$id" != 97051b4b \]; then$/    if false; then/'
 mutant pmp_id_strict 's/^    if \[\[ \$id =~ \^\[0-9a-f\]\{8\}\$ \]\] && \[ "\$id" != 97051b4b \]; then$/    if [ "$id" != 97051b4b ]; then/'
+mutant no_host_compare 's/^      if \[ -n "\$have" \] && \[ -n "\$new" \]; then$/      if false; then/'
+mutant host_compare_any 's/^      if \[ -n "\$have" \] && \[ -n "\$new" \]; then$/      if [ -n "$have" ] \&\& [ "$have" != "$hosts" ]; then/'
 LOADER=$LOADER0
 
 # status page: the PHP tests must pass on the real library and fail on broken ones

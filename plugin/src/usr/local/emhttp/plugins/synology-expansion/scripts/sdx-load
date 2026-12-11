@@ -5,7 +5,8 @@
 # load (default; run detached by the plugin's post-install at every boot and install):
 #   1. kmod/<uname -r>/synology_dx.ko must exist and match its sha256 file -> else "no build"
 #   2. modinfo vermagic must start with "<uname -r> " -> else refuse
-#   3. already loaded with the same srcversion -> nothing to do; another srcversion -> replaced in step 6
+#   3. already loaded with the same srcversion -> nothing is loaded again (port multipliers that appeared since
+#      the load are named, with what to do); another srcversion -> replaced in step 6
 #   4. DX hosts = ahci scsi hosts whose ata port has PMP fan-out links (/sys/class/ata_link/linkN.M), except
 #      those whose port multiplier reads as another device than 1b4b:9705 (/sys/class/ata_device/devN.0/gscr)
 #      (the module itself checks 1b4b:9705 and refuses the load if any host it is given is something else)
@@ -46,6 +47,7 @@ OLDPLUG=${SDX_OLD:-/usr/local/emhttp/plugins/synology-dx}   # the plugin's previ
 # and the PCH read-only; only leds_enabled=1 writes (2026.10.25d loaded it only with DS_LEDS="1").
 CFG=${SDX_CFG:-/boot/config/plugins/synology-expansion/synology-expansion.cfg}
 KO=$KMOD/$KV/synology_dx.ko
+SELF=/usr/local/emhttp/plugins/synology-expansion/scripts/sdx-load   # as messages name this script
 
 mkdir -p "$RUN" 2>/dev/null
 CHK=$RUN/checks.new
@@ -145,7 +147,7 @@ dx_hosts() {  # prints "18,19,20,21"
 }
 
 do_load() {
-  local vm want addr n hosts src_have src_want out rc ver msg replace=0 keep="" gone=""
+  local vm want addr n hosts src_have src_want out rc ver msg replace=0 keep="" gone="" have new=""
   rm -f "$CHK"
   check started ok "$(date '+%F %T')"
   if [ -d "$OLDPLUG" ]; then   # both plugins would load/unload the same module: warn, carry on
@@ -170,7 +172,16 @@ do_load() {
   if [ -d "$SYS/module/synology_dx" ]; then
     src_have=$(cat "$SYS/module/synology_dx/srcversion" 2>/dev/null)
     if [ -n "$src_want" ] && [ "$src_have" = "$src_want" ]; then
-      check insmod ok "already loaded ($src_have)"; apply_leds; result already_loaded "synology_dx $ver already loaded"
+      check insmod ok "already loaded ($src_have)"; apply_leds
+      # (2026.12.11a) The driver takes its hosts when it is loaded. Port multipliers that came later (ex.: loaded with
+      # the unit in standby, where one answers; switched on, it has four) are not served by it: say so, in the result
+      # line the page prints, in the status and in the log. A working driver is never reloaded from here.
+      have=$(cat "$SYS/module/synology_dx/parameters/hosts" 2>/dev/null); hosts=$(dx_hosts)
+      for n in ${hosts//,/ }; do case ",$have," in *",$n,"*) ;; *) new="$new${new:+,}$n" ;; esac; done
+      if [ -n "$have" ] && [ -n "$new" ]; then
+        msg="synology_dx $ver is loaded on hosts $have; port multipliers are now also on $new, and the driver does not serve those (it takes its hosts when it is loaded). To use them, reload the driver in a terminal ($SELF unload; $SELF load) or reboot with the unit switched on"
+        result already_loaded "$msg"; log "$msg"; status "loaded ($src_have) on hosts $have, not on $new: reload the driver or reboot to add them"; return 0; fi
+      result already_loaded "synology_dx $ver already loaded"
       log "synology_dx already loaded ($src_have)"; status "loaded ($src_have)"; return 0; fi
     # another build is loaded: it is removed further down, after the checks that can still refuse the new one
     replace=1
