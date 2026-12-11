@@ -86,9 +86,9 @@ ok('no build: lists the builds the plugin has', $has($h, 'builds in the plugin: 
 ok('no build: build check failed, later checks not run, no findings', $has($h, 'fa-times red-text') && $has($h, 'not checked') && !$has($h, '>Findings<'), $h);
 
 // 3 no DX attached
-[$s, $h, $v] = state('no-dx', ['checks' => str_replace("hosts\tok\t18,19,20,21\nkallsyms\tok\t0xffffffff81ba8420\ninsmod\tok\tloaded, master host18\nresult\tloaded\tsynology_dx 0.4.0 loaded on hosts 18,19,20,21, master host18\n", "hosts\tfail\tno ahci port with a port multiplier\nresult\tno_dx\tno expansion unit attached\n", CHECKS_OK)]);
+[$s, $h, $v] = state('no-dx', ['checks' => str_replace("hosts\tok\t18,19,20,21\nkallsyms\tok\t0xffffffff81ba8420\ninsmod\tok\tloaded, master host18\nresult\tloaded\tsynology_dx 0.4.0 loaded on hosts 18,19,20,21, master host18\n", "hosts\tfail\tno ahci port with a port multiplier of the expansion unit (1b4b:9705)\nresult\tno_dx\tno expansion unit attached\n", CHECKS_OK)]);
 ok('no DX: orange "No expansion unit found"', $v[0] === 'orange' && $v[1] === 'No expansion unit found', json_encode($v));
-ok('no DX: hosts check shows the reason', $has($h, 'no ahci port with a port multiplier'), $h);
+ok('no DX: hosts check shows the reason', $has($h, 'no ahci port with a port multiplier of the expansion unit (1b4b:9705)'), $h);
 
 // 4 fan alarm
 [$s, $h, $v] = state('alarm', ['loaded' => true, 'checks' => CHECKS_OK, 'unit' => str_replace(["fan_fail 0", "fan1_fail 0", "fan2_fail 0"], ["fan_fail 1", "fan1_fail 1", "fan2_fail 1"], UNIT)]);

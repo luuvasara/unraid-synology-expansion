@@ -6,8 +6,9 @@
 #   1. kmod/<uname -r>/synology_dx.ko must exist and match its sha256 file -> else "no build"
 #   2. modinfo vermagic must start with "<uname -r> " -> else refuse
 #   3. already loaded with the same srcversion -> nothing to do; another srcversion -> replaced in step 6
-#   4. DX hosts = ahci scsi hosts whose ata port has PMP fan-out links (/sys/class/ata_link/linkN.M)
-#      (the module itself checks 1b4b:9705 and refuses anything else)
+#   4. DX hosts = ahci scsi hosts whose ata port has PMP fan-out links (/sys/class/ata_link/linkN.M), except
+#      those whose port multiplier reads as another device than 1b4b:9705 (/sys/class/ata_device/devN.0/gscr)
+#      (the module itself checks 1b4b:9705 and refuses the load if any host it is given is something else)
 #   5. ata_exec_internal from /proc/kallsyms: exactly one non-zero address (the module checks it
 #      again with sprint_symbol and refuses a wrong one)
 #   6. another srcversion loaded: rmmod it, only now that 4 and 5 passed (2026.12.11a; before, a refusal in 4 or 5
@@ -121,7 +122,7 @@ do_leds() {   # the page's Apply: settings -> running driver, check lines rewrit
 }
 
 dx_hosts() {  # prints "18,19,20,21"
-  local h n pn a out=""
+  local h n pn a g id out=""
   for h in "$SYS"/class/scsi_host/host*; do
     [ -e "$h/proc_name" ] || continue
     pn=$(cat "$h/proc_name" 2>/dev/null)
@@ -130,6 +131,14 @@ dx_hosts() {  # prints "18,19,20,21"
     a=$(readlink -f "$h" | grep -oE '/ata[0-9]+/' | tr -d /)
     [ -n "$a" ] || continue
     ls -d "$SYS/class/ata_link/link${a#ata}."* >/dev/null 2>&1 || continue
+    # (2026.12.11a) The port multiplier's ID as libata read it: word 0 of ata_device/dev<N>.0/gscr, printed "%08x",
+    # device in the upper half and vendor in the lower (the unit's 1b4b:9705 reads 97051b4b). A host whose port
+    # multiplier is known to be another one is left out: handed to the driver, it makes it refuse the whole load.
+    # No file, an empty one or anything but eight hex digits: kept as before, the driver checks the ID itself.
+    id=""; g=$SYS/class/ata_device/dev${a#ata}.0/gscr
+    [ -r "$g" ] && read -r id _ < "$g"
+    if [[ $id =~ ^[0-9a-f]{8}$ ]] && [ "$id" != 97051b4b ]; then
+      log "host$n ($a): its port multiplier is ${id:4}:${id:0:4}, not the expansion unit's 1b4b:9705: left out"; continue; fi
     out="$out${out:+,}$n"
   done
   echo "$out"
@@ -169,8 +178,8 @@ do_load() {
   fi
   hosts=$(dx_hosts)
   if [ -z "$hosts" ]; then
-    check hosts fail "no ahci port with a port multiplier"; result no_dx "no expansion unit attached$keep"
-    log "no ahci host with a port multiplier: no DX1215 attached, not loading$keep"; status "no DX1215 found$keep"; return 0; fi
+    check hosts fail "no ahci port with a port multiplier of the expansion unit (1b4b:9705)"; result no_dx "no expansion unit attached$keep"
+    log "no ahci host with a port multiplier of the expansion unit: no DX1215 attached, not loading$keep"; status "no DX1215 found$keep"; return 0; fi
   check hosts ok "$hosts"
   n=$(awk '$3=="ata_exec_internal"{print $1}' "$PROC/kallsyms" 2>/dev/null | sort -u)
   if [ "$(printf '%s\n' "$n" | grep -c .)" != 1 ] || ! printf '%s' "$n" | grep -qE '^[0-9a-f]{16}$' || [ "$n" = 0000000000000000 ]; then

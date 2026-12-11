@@ -26,6 +26,8 @@ fixture() {  # fresh fake system in $W
   for h in 18 19 20 21; do a=$((h+1))
     mk_host $h pci0000:00/0000:00:03.0/0000:05:00.0/ata$a/host$h ahci
     for l in 0 1 2 3 4 5; do mkdir -p "$W/sys/class/ata_link/link$a.$l"; done
+    mkdir -p "$W/sys/class/ata_device/dev$a.0"   # the port multiplier itself; gscr as libata prints it ("%08x" words, four a line), word 0 = device:vendor
+    printf '97051b4b 00000000 00000000 00000000\n' > "$W/sys/class/ata_device/dev$a.0/gscr"
   done
   mk_host 22 pci0000:00/0000:00:16.0/usb1/1-1/1-1:1.0/host22 usb-storage
   printf 'ffffffff81ba8400 t ata_eh_something\n%s T ata_exec_internal\nffffffff81bc3b10 T ahci_error_handler\n' "$ADDR" > "$W/proc/kallsyms"
@@ -194,6 +196,23 @@ suite() {
   [ "$held" = held ] && [ "$after" = free ] && [ -e "$W/run/lock" ] && [ "$RC" = 0 ] && [ "$(calls insmod | wc -l)" = 2 ] && ! grep -q 'going on without it' "$W/logger.calls" \
     && ok "loader killed while it held the lock -> the next load gets the lock at once (lock file still there)" \
     || bad "dead holder: lock before the kill $held, after it $after, next load rc=$RC, insmod calls $(calls insmod | wc -l), log='$(calls logger | tail -1)'"
+  # 23 a fifth ahci port with another port multiplier (ex. a Silicon Image 3726 enclosure, word 0 = 37261095): left out, the
+  #    unit's four are loaded (the driver refuses the whole load if it is handed a host that is not 1b4b:9705)
+  other() { fixture; mk_host 23 pci0000:00/0000:00:03.0/0000:06:00.0/ata24/host23 ahci; mkdir -p "$W/sys/class/ata_link/link24.0" "$W/sys/class/ata_link/link24.1" "$W/sys/class/ata_device/dev24.0"; }
+  hosts_arg() { calls insmod | grep -o 'hosts=[0-9,]*'; }
+  other; printf '37261095 00000000 00000000 00000000\n' > "$W/sys/class/ata_device/dev24.0/gscr"; run load
+  [ "$(hosts_arg)" = hosts=18,19,20,21 ] && grep -q 'host23 (ata24): its port multiplier is 1095:3726, not' "$W/logger.calls" \
+    && ok "another port multiplier on a fifth port -> left out of hosts=, logged" || bad "other PMP: $(hosts_arg) log='$(calls logger | head -1)'"
+  # 23b only that other port multiplier is there (the unit is unplugged): nothing is loaded, and the reason names the unit's
+  other; rm -rf "$W"/sys/class/ata_link/link{19,20,21,22}.*; printf '37261095 00000000 00000000 00000000\n' > "$W/sys/class/ata_device/dev24.0/gscr"; run load
+  [ -z "$(calls insmod)" ] && [ "$RC" = 0 ] && grep -qF "hosts	fail	no ahci port with a port multiplier of the expansion unit (1b4b:9705)" "$W/run/checks" && grep -q '^result	no_dx	' "$W/run/checks" \
+    && ok "only another port multiplier -> nothing loaded, the check says the unit's was not found" || bad "only another PMP: insmod='$(calls insmod)' checks='$(grep -E '^(hosts|result)	' "$W/run/checks" 2>/dev/null | tr '\n\t' ';|')'"
+  # 24 the same port without a readable ID stays in the list, as before: the driver decides
+  for v in "no gscr file" "empty gscr file" "gscr not eight hex digits" "the unit's ID"; do other
+    case $v in no*) ;; empty*) : > "$W/sys/class/ata_device/dev24.0/gscr" ;; *not*) echo '(unknown)' > "$W/sys/class/ata_device/dev24.0/gscr" ;; *) printf '97051b4b 00000000\n' > "$W/sys/class/ata_device/dev24.0/gscr" ;; esac
+    run load
+    [ "$(hosts_arg)" = hosts=18,19,20,21,23 ] && ok "fifth port multiplier, $v -> kept in hosts=" || bad "fifth port multiplier, $v: $(hosts_arg)"
+  done
 }
 # the plugin file starts the loader detached (setsid, background, no terminal), so nothing the loader waits for holds up the boot
 grep -qxF 'setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;' "$ROOT/synology-expansion.plg" \
@@ -222,6 +241,8 @@ mutant rmmod_first 's/^    replace=1$/    "$RMMOD" synology_dx >\/dev\/null 2>\&
 mutant no_lock     's/^case "\$\{1:-load\}" in load\|unload\|leds\) lock ;; esac$/:/'
 mutant lock_no_limit 's/flock -w "\$LOCK_WAIT" 9/flock 9/'
 mutant lock_to_notify 's/ -i "warning" >\/dev\/null 2>&1 9>&-$/ -i "warning" >\/dev\/null 2>\&1/'
+mutant no_pmp_id   's/^    if \[\[ \$id =~ \^\[0-9a-f\]\{8\}\$ \]\] && \[ "\$id" != 97051b4b \]; then$/    if false; then/'
+mutant pmp_id_strict 's/^    if \[\[ \$id =~ \^\[0-9a-f\]\{8\}\$ \]\] && \[ "\$id" != 97051b4b \]; then$/    if [ "$id" != 97051b4b ]; then/'
 LOADER=$LOADER0
 
 # status page: the PHP tests must pass on the real library and fail on broken ones
