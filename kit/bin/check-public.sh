@@ -22,7 +22,9 @@ who=$(git log --format='%an <%ae> | %cn <%ce>' "$REF" | sort -u | grep -v '^dev 
 tracked=$(git ls-tree -r --name-only "$REF" | grep -E '(^|/)(\.cl[a]ude|CL[A]UDE\.md|\.githooks|__pycache__)(/|$)|\.pyc$')
 [ -z "$tracked" ] && ok "no tooling or bytecode tracked" || { bad "tracked:"; echo "$tracked"; }
 for f in README.md LICENSE CHANGELOG.md plugin.conf icon.png kit/LICENSE; do git cat-file -e "$REF:$f" 2>/dev/null && ok "$f present" || bad "$f missing"; done
-for f in LICENSE kit/LICENSE; do git show "$REF:$f" 2>/dev/null | grep -q 'GNU GENERAL PUBLIC LICENSE' && git show "$REF:$f" | grep -q 'Version 2, June 1991' && ok "$f is the GPL, version 2" || bad "$f is not the GPL, version 2"; done
+for f in LICENSE kit/LICENSE; do   # text first: grep -q closes the pipe early, git show gets SIGPIPE and pipefail made this FAIL now and then (1 of 6 runs, 2026-12-07)
+  txt=$(git show "$REF:$f" 2>/dev/null)
+  grep -q 'GNU GENERAL PUBLIC LICENSE' <<<"$txt" && grep -q 'Version 2, June 1991' <<<"$txt" && ok "$f is the GPL, version 2" || bad "$f is not the GPL, version 2"; done
 for f in $(git ls-tree --name-only "$REF" packages/ 2>/dev/null | grep '\.txz$'); do
   list=$(git show "$REF:$f" | tar -tJ 2>/dev/null)   # the whole list first: grep -q would stop the pipe, and pipefail reports that as a failure
   grep -q '/LICENSE$' <<<"$list" && ok "$f carries the licence" || bad "$f has no licence"

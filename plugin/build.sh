@@ -29,6 +29,9 @@ mkdir -p "$ST/$S/kit"
 cp "$KIT/runtime/about.js" "$KIT/runtime/about.css" "$KIT/runtime/changes.php" "$KIT/runtime/install-notes.sh" "$ST/$S/kit/"
 "$KIT/bin/changes-from-plg.sh" "$PLG" >"$ST/$S/kit/changes.txt"
 cp "$RDIR/LICENSE" "$ST/$S/LICENSE"
+# install/slack-desc: installpkg shows it under "PACKAGE DESCRIPTION:" (empty without it); PURPOSE and SUMMARY from plugin.conf
+mkdir -p "$ST/install"
+"$KIT/bin/slack-desc.sh" "$NAME" "${PURPOSE:?plugin.conf: PURPOSE}" "$SUMMARY" "$REPO" >"$ST/install/slack-desc"
 TOPVER=$(sed -n '1s/^###//p' "$ST/$S/kit/changes.txt")
 [ "$TOPVER" = "$VER" ] || { echo "FATAL: <CHANGES> starts with $TOPVER, not $VER (add this version's changes first)"; exit 1; }
 SUBST=(-e "s|@@NAME@@|$NAME|g" -e "s|@@TITLE@@|$TITLE|g" -e "s|@@SUMMARY@@|$SUMMARY|g" -e "s|@@PARENT@@|$PARENT|g"
@@ -69,7 +72,10 @@ for f in "$OUT"/synology-expansion-*-x86_64-1.txz; do
   [ "$f" = "$KEEP" ] || rm -f "$f" "$f.md5"
 done
 rm -f "$PKG" "$PKG.md5"
-tar -C "$ST" --owner=root --group=root --numeric-owner --sort=name -cJf "$PKG" .
+# members named like makepkg's ("install/slack-desc", not "./install/slack-desc"): installpkg reads install/ by that name only
+tar -C "$ST" --owner=root --group=root --numeric-owner --sort=name --transform='s,^\./\(.\),\1,' -cJf "$PKG" .
+MEMBERS=$(tar -tJf "$PKG")   # listed first: grep -q on the pipe would end tar early, a SIGPIPE under pipefail
+grep -qx 'install/slack-desc' <<<"$MEMBERS" || { echo "FATAL: install/slack-desc not at the archive's top"; rm -f "$PKG"; exit 1; }
 ROOT=$(tar -tJvf "$PKG" | sed -n 1p)   # sed reads all input: head -1 + pipefail = SIGPIPE (exit 141)
 echo "archive root entry: $ROOT"
 case "$(awk '{print $1}' <<<"$ROOT")" in drwxr-xr-x) ;; *) echo "FATAL: archive root is not drwxr-xr-x"; rm -f "$PKG"; exit 1 ;; esac
