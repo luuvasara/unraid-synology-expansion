@@ -2,6 +2,16 @@
 
 Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file.
 
+## 2026.12.11a
+- An update that brings a changed driver now replaces the loaded one only after everything the new one needs has been checked (the unit's port multipliers are found, the kernel address is valid). Before, the loaded driver was unloaded first, so a failed check left the unit without fan control and bay LEDs until a later load worked; the refusal now says that the loaded driver stays in use. If the new driver cannot be loaded after the old one was unloaded, the message says that no driver is loaded.
+- Loading, unloading and the page's Apply for the bay LEDs now run one at a time. Before, removing the plugin while it was still loading the driver (right after an install or a boot) could leave the driver loaded without its plugin until the next reboot. The wait is limited to 60 seconds and the boot still does not wait for the loader.
+- A port multiplier on the server that is not the expansion unit's (ex. another eSATA enclosure) is left out when the driver is loaded, with a line in the syslog that names it. Before, the driver was handed that port as well and refused to load at all.
+- When the loader runs again and finds port multipliers that the loaded driver does not serve (ex. it was loaded while the unit was in standby, where one port multiplier answers, and the unit was switched on later), it says so, with what to do, in the syslog, in its status and in the page's "Loader result" line. It does not reload a working driver by itself.
+- Install and update output shows the package description (it was empty).
+- Texts say "supported: DX1215" where they said "tested: DX1215".
+- About tab: links take the text colour and an underline, so they can be read on every theme.
+- Driver unchanged (synology_dx 0.6.1).
+
 ## 2026.12.07a
 - Driver builds for kernels 6.18.64-Unraid (Unraid 7.3.6 LTS and 7.4.1) and 6.18.60-Unraid (7.3.5 and 7.4.0), next to the 6.18.58-Unraid build for 7.3.4. Before, on these releases the loader found no build for the running kernel and loaded nothing (syslog and a notification said so), so fan level, alarms and bay LEDs were not available. Built the same way as the first: the kernel.org source and the kernel recipe from the release; each built kernel has the same address for every function as the release's System.map, and releases with the same kernel version have byte-identical recipes (7.4.1 = 7.3.6, 7.4.0 = 7.3.5). Driver unchanged (synology_dx 0.6.1). Tested on the DS2415+ under 7.3.6: the loader loads it and finds the expansion unit; the 6.18.60 build is not tested on hardware.
 - README: a table of the Unraid versions and kernels that have a build.
