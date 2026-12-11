@@ -11,7 +11,7 @@ set_error_handler(function ($no, $str, $file, $line) use (&$warnings) { $warning
 require "$plug/include/sdx-status.php";
 
 $base = dirname(__DIR__, 2) . '/build/plugin-status-tests';
-function rmr($d) { if (!is_dir($d)) return; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($d, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) $f->isDir() ? rmdir($f) : unlink($f); rmdir($d); }
+function rmr($d) { if (!is_dir($d)) return; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($d, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) ($f->isDir() && !$f->isLink()) ? rmdir($f) : unlink($f); rmdir($d); }  // a link to a directory is unlinked, not rmdir'd
 function put($f, $c) { if (!is_dir(dirname($f))) mkdir(dirname($f), 0755, true); file_put_contents($f, $c); }
 const KV = '6.18.58-Unraid';
 const UNIT = "host18 emid 0 unique 0x13\nhost19 emid 1 unique 0x13\nhost20 emid 2 unique 0x13\nhost21 emid 3 unique 0x13\nmaster host18\nunique 0x13\nmodel DX1215\nfan_level low\nfan_code 2\nfan_fail 0\nfan1_fail 0\nfan2_fail 0\npower_on 1\npsu1 0\npsu2 0\nswitch_mode 1\nload_code 2\nstop_test -\ncache_age_s 29\nlast_error -\n";

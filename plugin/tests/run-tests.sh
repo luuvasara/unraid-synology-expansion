@@ -164,6 +164,10 @@ if command -v php >/dev/null; then
     cmp -s "$PLUGDIR/include/sdx-status.php" "$d/include/sdx-status.php" && { echo "FAIL: php mutant $1 did not change the library"; fails=$((fails+1)); return; }
     php "$HERE/status_test.php" "$d" >/dev/null 2>&1 && { echo "FAIL: php mutant $1 not caught"; fails=$((fails+1)); } || echo "ok: php mutant $1 caught"
   }
+  # control for the mutants below: an unchanged copy of the library, run the same way over the fixtures the run above
+  # left behind, must pass; otherwise "caught" would not mean that a test saw the change
+  d=$MW/php-control; rm -rf "$d"; mkdir -p "$d/include"; cp "$PLUGDIR/include/sdx-status.php" "$d/include/"
+  php "$HERE/status_test.php" "$d" >/dev/null 2>&1 && echo "ok: php control: an unchanged copy of the library passes" || { echo "FAIL: php control: an unchanged copy of the library fails, so the php mutants prove nothing"; fails=$((fails+1)); }
   pmut no_alarm      "s/if \(\\\$f1 \|\| \\\$f2\)/if (false)/"
   pmut no_escape     "s/return htmlspecialchars\(trim\(\(string\)\\\$s\), ENT_QUOTES\);/return trim((string)\\\$s);/"
   pmut no_build_case "s/case 'no_build':/case 'no_build_x':/"
