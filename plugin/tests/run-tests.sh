@@ -4,10 +4,11 @@
 # Written: 2026-10-25. Usage: tests/run-tests.sh   (run by build.sh)
 # Ends with a mutation check: loaders with the vermagic / sha256 / address guard removed must fail.
 set -u
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd) || { echo "FAIL: cannot resolve the script directory"; exit 2; }
 LOADER0=$HERE/../src/usr/local/emhttp/plugins/synology-expansion/scripts/sdx-load
-OUTKO=$(cd "$HERE/../.." && pwd)/out/6.18.58-Unraid
-W=$(cd "$HERE/../.." && pwd)/build/plugin-tests
+ROOT=$(cd "$HERE/../.." && pwd) || { echo "FAIL: cannot resolve the repository root"; exit 2; }   # $W below is removed: never from an empty path
+OUTKO=$ROOT/out/6.18.58-Unraid
+W=$ROOT/build/plugin-tests
 KV=6.18.58-Unraid
 ADDR=ffffffff81ba8420
 fails=0

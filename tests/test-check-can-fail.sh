@@ -4,31 +4,45 @@
 #   tests/test-check-can-fail.sh        source + encoding mutants (seconds)
 #   tests/test-check-can-fail.sh --ko   also builds object mutants in docker (needs build/linux-6.18.58)
 set -uo pipefail
-HERE=$(cd "$(dirname "$0")" && pwd)
+die() { echo "FAIL: $*"; exit 2; }
+HERE=$(cd "$(dirname "$0")" && pwd) || die "cannot resolve the script directory"
 SRC=$(cd "$HERE/../src" && pwd)
-B=$(cd "$HERE/../build" && pwd)
+# build/ is not in the repository: make it, and stop if it cannot be resolved ($W is removed next; an empty $B
+# meant W=/mutants)
+mkdir -p "$HERE/../build"
+B=$(cd "$HERE/../build" && pwd) || die "cannot make or resolve $HERE/../build"
 W=$B/mutants; rm -rf "$W"; mkdir -p "$W"
-rc=0
+rc=0; made=0; rejected=0
 "$HERE/check-readonly.sh" src "$SRC" >/dev/null || { echo "FAIL: clean source rejected"; rc=1; }
 
 mk() { # name, file (synology_dx.c|sdx_gpio.h), perl substitution
-  mkdir -p "$W/$1"; cp "$SRC"/synology_dx.c "$SRC"/sdx_gpio.h "$SRC"/Kbuild "$W/$1/"
-  perl -pi -e "$3" "$W/$1/$2"
-  cmp -s "$SRC/$2" "$W/$1/$2" && { echo "FAIL: mutant $1 did not change $2"; rc=1; return 1; }
-  return 0
+  mkdir -p "$W/$1" && cp "$SRC"/synology_dx.c "$SRC"/sdx_gpio.h "$SRC"/Kbuild "$W/$1/" && perl -pi -e "$3" "$W/$1/$2" \
+    || { echo "FAIL: mutant $1 could not be made"; rc=1; return 1; }
+  cmp -s "$SRC/$2" "$W/$1/$2"
+  case $? in   # 0 = same file, 1 = changed, anything else = a file is missing or unreadable
+    0) echo "FAIL: mutant $1 did not change $2"; rc=1; return 1 ;;
+    1) made=$((made + 1)); return 0 ;;
+    *) echo "FAIL: mutant $1: cannot compare $2 with the source"; rc=1; return 1 ;;
+  esac
 }
 src_mut() {
   mk "$@" || return
   if "$HERE/check-readonly.sh" src "$W/$1" >/dev/null; then echo "FAIL: src mutant $1 accepted"; rc=1;
-  else echo "ok: src mutant $1 rejected"; fi
+  else echo "ok: src mutant $1 rejected"; rejected=$((rejected + 1)); fi
 }
 enc_mut() {
   mk "$1" sdx_gpio.h "$2" || return
   cp "$HERE/test-encoding.c" "$W/$1/"
   sed -i 's|#include "../src/sdx_gpio.h"|#include "sdx_gpio.h"|' "$W/$1/test-encoding.c"
   if gcc -o "$W/$1/t" "$W/$1/test-encoding.c" 2>/dev/null && "$W/$1/t" >/dev/null; then
-    echo "FAIL: encoding mutant $1 accepted"; rc=1; else echo "ok: encoding mutant $1 rejected"; fi
+    echo "FAIL: encoding mutant $1 accepted"; rc=1; else echo "ok: encoding mutant $1 rejected"; rejected=$((rejected + 1)); fi
 }
+# positive control for the encoding mutants: the unchanged header, built the same way, must pass (else "rejected"
+# below would only mean that the compiler or the copy does not work)
+mkdir -p "$W/_clean" && cp "$SRC"/sdx_gpio.h "$HERE/test-encoding.c" "$W/_clean/" \
+  && sed -i 's|#include "../src/sdx_gpio.h"|#include "sdx_gpio.h"|' "$W/_clean/test-encoding.c" \
+  && gcc -o "$W/_clean/t" "$W/_clean/test-encoding.c" && "$W/_clean/t" >/dev/null \
+  || { echo "FAIL: clean encoding test does not build and pass"; rc=1; }
 
 # phase-1 style: command byte
 src_mut hex_cmd        synology_dx.c 's/tf\.command = ATA_CMD_PMP_WRITE;/tf.command = 0xE8;/'
@@ -139,7 +153,7 @@ if [ "${1:-}" = --ko ]; then
          make -s -C "$TREE" M="$W/$1" modules >"$W/$1/build.log" 2>&1; then
       echo "FAIL: ko mutant $1 did not build (see $W/$1/build.log)"; rc=1; return; fi
     if "$HERE/check-readonly.sh" ko "$W/$1/synology_dx.ko" >/dev/null; then echo "FAIL: ko mutant $1 accepted"; rc=1;
-    else echo "ok: ko mutant $1 rejected"; fi
+    else echo "ok: ko mutant $1 rejected"; rejected=$((rejected + 1)); fi
   }
   ko_mut ko_guard_off  's/ok = SDX_R_OK\(val\) \|\|/ok = (val \& 1) ||/'
   ko_mut ko_en_any     's/ok = val == SDX_EN_ALL_OUT \|\| val == SDX_EN_READ;/ok = true;/'
@@ -154,4 +168,5 @@ if [ "${1:-}" = --ko ]; then
   ko_mut ko_pch_outb_put  's/^(\tif \(sdx_pch\.users\)$)/\toutb(0, sdx_pch.base + SDX_PCH_LVL2_B2);\n$1/'
   ko_mut ko_pch_outl      's/outb\(v, sdx_pch\.base \+ SDX_PCH_LVL2_B2\);/outl(v, sdx_pch.base + SDX_PCH_LVL2);/'
 fi
+echo "mutants: $made made, $rejected rejected"
 exit $rc

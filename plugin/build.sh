@@ -21,6 +21,7 @@ SUPPORT=${SUPPORT:-$REPO/issues}; MENU_EXTRA=${MENU_EXTRA:-}; AUTHOR=${AUTHOR:-$
 MORE=${MORE:-https://github.com/search?q=owner%3Aluuvasara+unraid&type=repositories}
 MORE_LABEL=${MORE_LABEL:-our Unraid plugins on GitHub}
 "$HERE/tests/run-tests.sh"
+"$HERE/../tests/test-build-scripts.sh"
 php "$HERE/tests/status_test.php" "$HERE/src/usr/local/emhttp/plugins/synology-expansion" || { echo "FATAL: status page tests failed"; exit 1; }
 ST=$(mktemp -d); trap 'rm -rf "$ST"' EXIT
 cp -a "$HERE/src/." "$ST/"
