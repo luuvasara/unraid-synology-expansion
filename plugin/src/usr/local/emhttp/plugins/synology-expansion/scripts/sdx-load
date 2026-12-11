@@ -5,12 +5,13 @@
 # load (default; run detached by the plugin's post-install at every boot and install):
 #   1. kmod/<uname -r>/synology_dx.ko must exist and match its sha256 file -> else "no build"
 #   2. modinfo vermagic must start with "<uname -r> " -> else refuse
-#   3. already loaded with the same srcversion -> nothing to do; another srcversion -> rmmod first
+#   3. already loaded with the same srcversion -> nothing to do; another srcversion -> replaced in step 6
 #   4. DX hosts = ahci scsi hosts whose ata port has PMP fan-out links (/sys/class/ata_link/linkN.M)
 #      (the module itself checks 1b4b:9705 and refuses anything else)
 #   5. ata_exec_internal from /proc/kallsyms: exactly one non-zero address (the module checks it
 #      again with sprint_symbol and refuses a wrong one)
-#   6. insmod <ko> hosts=... exec_internal=0x...
+#   6. another srcversion loaded: rmmod it, only now that 4 and 5 passed (2026.12.11a; before, a refusal in 4 or 5
+#      came after the rmmod and left no driver). Then insmod <ko> hosts=... exec_internal=0x...
 # Every refusal/failure: syslog (tag synology-expansion) + Unraid notification; exit status is always 0
 # for load, so nothing here can fail the plugin or block the boot.
 #   7. (2026.10.26a) bay LEDs per the settings, default ON: leds_enabled=1 on every DS2415+ 88SE9215 (the driver
@@ -23,8 +24,9 @@
 # Each load also writes $RUN/checks (what was verified, for the plugin page), one line per step:
 #   <key>\t<ok|fail|skip>\t<measured value or reason>     and a last line   result\t<code>\t<text>
 # codes: loaded, already_loaded, no_build, refused, no_dx, insmod_failed
+# load, unload and leds run one at a time (2026.12.11a): see lock() below.
 #
-# Test hooks (tests/run-tests.sh): SDX_SYS, SDX_PROC, SDX_KV, SDX_KMOD, SDX_RUN and the commands
+# Test hooks (tests/run-tests.sh): SDX_SYS, SDX_PROC, SDX_KV, SDX_KMOD, SDX_RUN, SDX_LOCK_WAIT and the commands
 # SDX_INSMOD, SDX_RMMOD, SDX_MODINFO, SDX_LOGGER, SDX_NOTIFY, SDX_CFG.
 set -u
 SYS=${SDX_SYS:-/sys}
@@ -53,7 +55,20 @@ status() { echo "$(date '+%F %T') $*" > "$RUN/status" 2>/dev/null; }
 # warn: syslog + Unraid notification (if the notify script exists) + status line
 warn() {  # message [subject]
   log "$1"; status "$1"
-  [ -x "$NOTIFY" ] && "$NOTIFY" -e "synology-expansion" -s "${2:-Synology expansion unit driver not loaded}" -d "$1" -i "warning" >/dev/null 2>&1
+  [ -x "$NOTIFY" ] && "$NOTIFY" -e "synology-expansion" -s "${2:-Synology expansion unit driver not loaded}" -d "$1" -i "warning" >/dev/null 2>&1 9>&-
+  return 0
+}
+
+# One run at a time. The plugin starts "load" detached, so an "unload" (plugin remove) or "leds" (the page's Apply)
+# can come while it is still inside insmod; without a lock that unload found no module yet and left the driver loaded.
+# The lock is a flock on descriptor 9, so it ends with this process however it ends, and a lock file left behind
+# blocks nothing. The wait is bounded: after LOCK_WAIT seconds (or if the file cannot be opened, or flock is missing)
+# the run goes on without the lock and says so, as every run did before. What the notify script leaves running must
+# not keep the lock, hence the 9>&- in warn(); insmod and rmmod keep it, they are the work the lock is for.
+LOCK_WAIT=${SDX_LOCK_WAIT:-60}
+lock() {
+  exec 9>"$RUN/lock" && flock -w "$LOCK_WAIT" 9 && return 0
+  log "no lock on $RUN/lock within $LOCK_WAIT s (another sdx-load is still at work, or the file cannot be opened): going on without it"
   return 0
 }
 
@@ -121,7 +136,7 @@ dx_hosts() {  # prints "18,19,20,21"
 }
 
 do_load() {
-  local vm want addr n hosts src_have src_want out rc ver msg
+  local vm want addr n hosts src_have src_want out rc ver msg replace=0 keep="" gone=""
   rm -f "$CHK"
   check started ok "$(date '+%F %T')"
   if [ -d "$OLDPLUG" ]; then   # both plugins would load/unload the same module: warn, carry on
@@ -148,25 +163,31 @@ do_load() {
     if [ -n "$src_want" ] && [ "$src_have" = "$src_want" ]; then
       check insmod ok "already loaded ($src_have)"; apply_leds; result already_loaded "synology_dx $ver already loaded"
       log "synology_dx already loaded ($src_have)"; status "loaded ($src_have)"; return 0; fi
+    # another build is loaded: it is removed further down, after the checks that can still refuse the new one
+    replace=1
+    keep=" (the loaded build $src_have stays in use)"
+  fi
+  hosts=$(dx_hosts)
+  if [ -z "$hosts" ]; then
+    check hosts fail "no ahci port with a port multiplier"; result no_dx "no expansion unit attached$keep"
+    log "no ahci host with a port multiplier: no DX1215 attached, not loading$keep"; status "no DX1215 found$keep"; return 0; fi
+  check hosts ok "$hosts"
+  n=$(awk '$3=="ata_exec_internal"{print $1}' "$PROC/kallsyms" 2>/dev/null | sort -u)
+  if [ "$(printf '%s\n' "$n" | grep -c .)" != 1 ] || ! printf '%s' "$n" | grep -qE '^[0-9a-f]{16}$' || [ "$n" = 0000000000000000 ]; then
+    msg="ata_exec_internal address not readable from $PROC/kallsyms ('$n'): not loading$keep"
+    check kallsyms fail "'$n'"; result refused "$msg"; warn "$msg"; return 0; fi
+  addr=0x$n
+  check kallsyms ok "$addr"
+  if [ $replace = 1 ]; then
     log "replacing loaded synology_dx $src_have with $src_want"
     out=$("$RMMOD" synology_dx 2>&1) || {
       msg="rmmod of the old synology_dx failed: $out"; check replace fail "$out"; result refused "$msg"; warn "$msg"; return 0; }
     check replace ok "unloaded older build $src_have"
+    gone="; the older build $src_have was unloaded before this, so no driver is loaded now"
   fi
-  hosts=$(dx_hosts)
-  if [ -z "$hosts" ]; then
-    check hosts fail "no ahci port with a port multiplier"; result no_dx "no expansion unit attached"
-    log "no ahci host with a port multiplier: no DX1215 attached, not loading"; status "no DX1215 found"; return 0; fi
-  check hosts ok "$hosts"
-  n=$(awk '$3=="ata_exec_internal"{print $1}' "$PROC/kallsyms" 2>/dev/null | sort -u)
-  if [ "$(printf '%s\n' "$n" | grep -c .)" != 1 ] || ! printf '%s' "$n" | grep -qE '^[0-9a-f]{16}$' || [ "$n" = 0000000000000000 ]; then
-    msg="ata_exec_internal address not readable from $PROC/kallsyms ('$n'): not loading"
-    check kallsyms fail "'$n'"; result refused "$msg"; warn "$msg"; return 0; fi
-  addr=0x$n
-  check kallsyms ok "$addr"
   out=$("$INSMOD" "$KO" "hosts=$hosts" "exec_internal=$addr" ds_leds=1 2>&1); rc=$?
   if [ $rc != 0 ]; then
-    msg="insmod synology_dx hosts=$hosts failed ($rc): $out (see dmesg)"
+    msg="insmod synology_dx hosts=$hosts failed ($rc): $out (see dmesg)$gone"
     check insmod fail "$out"; result insmod_failed "$msg"; warn "$msg"; return 0; fi
   want=$(sed -n 's/^master //p' "$SYS/kernel/synology_dx/unit/summary" 2>/dev/null)
   check insmod ok "loaded, master ${want:-none}"
@@ -186,6 +207,7 @@ do_unload() {
   status "not loaded"; return 0
 }
 
+case "${1:-load}" in load|unload|leds) lock ;; esac
 case "${1:-load}" in
   load)   do_load; exit 0 ;;
   unload) do_unload ;;

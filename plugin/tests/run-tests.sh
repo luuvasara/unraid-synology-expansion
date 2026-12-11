@@ -32,7 +32,12 @@ fixture() {  # fresh fake system in $W
   cp "$OUTKO/synology_dx.ko" "$OUTKO/synology_dx.ko.sha256" "$W/kmod/$KV/"
   cat > "$W/bin/insmod" <<'EOF'
 #!/bin/bash
+# lock.seen: was the loader's lock held while insmod ran; insmod.pgid: the loader's process group (where the test starts it with setsid)
+flock -n "$FAKE/run/lock" true && echo free >> "$FAKE/lock.seen" || echo held >> "$FAKE/lock.seen"
+awk '{print $5}' /proc/$$/stat > "$FAKE/insmod.pgid"
 echo "$*" >> "$FAKE/insmod.calls"; [ "${FAKE_INSMOD_RC:-0}" = 0 ] || { echo "insmod: ERROR: could not insert module: Operation canceled"; exit 1; }
+[ -z "${FAKE_INSMOD_HANG:-}" ] || exec sleep "$FAKE_INSMOD_HANG"
+sleep "${FAKE_INSMOD_DELAY:-0}"
 mkdir -p "$FAKE/sys/module/synology_dx" "$FAKE/sys/kernel/synology_dx/unit"
 echo "${FAKE_SRCV:-X}" > "$FAKE/sys/module/synology_dx/srcversion"
 printf 'host18 emid 0 unique 0x13\nmaster host18\nfan_level low\nfan_fail 0\n' > "$FAKE/sys/kernel/synology_dx/unit/summary"
@@ -47,7 +52,8 @@ EOF
 #!/bin/bash
 echo "$*" >> "$FAKE/rmmod.calls"; rm -rf "$FAKE/sys/module/synology_dx" "$FAKE/sys/kernel/synology_dx"
 EOF
-  printf '#!/bin/bash\necho "$*" >> "$FAKE/logger.calls"\n' > "$W/bin/logger"
+  # logger.lock: was the loader's lock held when it wrote this log line
+  printf '#!/bin/bash\necho "$*" >> "$FAKE/logger.calls"\nflock -n "$FAKE/run/lock" true && echo free >> "$FAKE/logger.lock" || echo held >> "$FAKE/logger.lock"\n' > "$W/bin/logger"
   printf '#!/bin/bash\necho "$*" >> "$FAKE/notify.calls"\n' > "$W/bin/notify"
   chmod +x "$W"/bin/*
 }
@@ -56,8 +62,13 @@ run() {  # args -> runs the loader with the fake system; prints its stdout; sets
   FAKE=$W SDX_SYS=$W/sys SDX_PROC=$W/proc SDX_KV=${KVRUN:-$KV} SDX_KMOD=$W/kmod SDX_RUN=$W/run \
   SDX_INSMOD=$W/bin/insmod SDX_RMMOD=$W/bin/rmmod SDX_LOGGER=$W/bin/logger SDX_NOTIFY=$W/bin/notify \
   SDX_MODINFO=$(command -v modinfo) SDX_OLD=$W/oldplugin SDX_CFG=$W/cfg FAKE_INSMOD_RC=${FAKE_INSMOD_RC:-0} FAKE_SRCV=${FAKE_SRCV:-X} FAKE_PCH=${FAKE_PCH:-1} FAKE_PCH_STATE=${FAKE_PCH_STATE:-ok} \
-    bash "$LOADER" "$@"; RC=$?
+  FAKE_INSMOD_DELAY=${FAKE_INSMOD_DELAY:-0} FAKE_INSMOD_HANG=${FAKE_INSMOD_HANG:-} SDX_LOCK_WAIT=${LOCKW:-30} \
+    ${RUNPRE:-} bash "$LOADER" "$@"; RC=$?
 }
+wait_file() { local i; for i in $(seq 150); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }   # up to 15 s
+lock_free() { flock -n "$W/run/lock" true; }                                                             # rc 0: nobody holds the loader's lock
+wait_lock() { local i; for i in $(seq 150); do if lock_free; then [ "$1" = free ] && return 0; else [ "$1" = held ] && return 0; fi; sleep 0.1; done; return 1; }
+moddir() { [ -d "$W/sys/module/synology_dx" ] && echo present || echo absent; }
 ok()  { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fails=$((fails+1)); }
 calls() { cat "$W/$1.calls" 2>/dev/null; }
@@ -131,7 +142,62 @@ suite() {
   fixture; run unload; [ -z "$(calls rmmod)" ] && [ "$RC" = 0 ] && ok "unload when not loaded -> nothing" || bad "unload not loaded"
   # 13 the notify script missing must not break the loader
   fixture; rm -f "$W/bin/notify"; KVRUN=6.18.59-Unraid run load; [ "$RC" = 0 ] && grep -q 'no synology_dx build' "$W/logger.calls" && ok "notify missing -> still logged, exit 0" || bad "notify missing rc=$RC"
+  # 14 an older build is loaded and the kernel address cannot be read: the loaded build stays (until 2026.12.07a it was removed first)
+  older() { fixture; mkdir -p "$W/sys/module/synology_dx"; echo OLDSRCVERSION > "$W/sys/module/synology_dx/srcversion"; }
+  older; sed -i "s/^$ADDR/0000000000000000/" "$W/proc/kallsyms"; run load
+  [ -z "$(calls rmmod)" ] && [ -z "$(calls insmod)" ] && [ "$(moddir)" = present ] && grep -q '^result	refused	' "$W/run/checks" && grep -q 'OLDSRCVERSION stays in use' "$W/notify.calls" \
+    && ok "older build loaded, kallsyms zeroed -> refused, the loaded build is left alone and the message says so" \
+    || bad "older build + kallsyms zeroed: rmmod='$(calls rmmod)' insmod='$(calls insmod)' module dir $(moddir) notify='$(calls notify)'"
+  # 15 an older build is loaded and no port multiplier is there right now: same
+  older; rm -rf "$W"/sys/class/ata_link/link{19,20,21,22}.*; run load
+  [ -z "$(calls rmmod)" ] && [ -z "$(calls insmod)" ] && [ "$(moddir)" = present ] && grep -q '^result	no_dx	.*OLDSRCVERSION stays in use' "$W/run/checks" \
+    && ok "older build loaded, no PMP links -> not loaded, the loaded build is left alone" \
+    || bad "older build + no PMP links: rmmod='$(calls rmmod)' module dir $(moddir) checks='$(cat "$W/run/checks" 2>/dev/null)'"
+  # 16 the older build was removed and the new one does not load: the message says that nothing is loaded now
+  older; FAKE_INSMOD_RC=1 run load
+  [ "$(calls rmmod)" = synology_dx ] && grep -q 'insmod synology_dx hosts=18,19,20,21 failed.*OLDSRCVERSION was unloaded before this, so no driver is loaded now' "$W/notify.calls" \
+    && grep -q '^replace	ok	' "$W/run/checks" && ok "older build replaced, insmod fails -> notified that no driver is loaded now" || bad "replace + insmod failure: rmmod='$(calls rmmod)' notify='$(calls notify)'"
+  # 17 unload while a load is still inside insmod (the plugin starts load detached): it waits for the load, then removes the module
+  fixture; FAKE_INSMOD_DELAY=3 run load & bg=$!
+  wait_file "$W/insmod.calls" || bad "the background load did not reach insmod within 15 s"
+  run unload; wait $bg
+  [ "$(calls rmmod)" = synology_dx ] && [ "$RC" = 0 ] && [ "$(moddir)" = absent ] && [ "$(cat "$W/lock.seen")" = held ] && [ "$(tail -1 "$W/logger.lock")" = held ] \
+    && ok "unload during a running load -> waits for it, then rmmod: nothing stays loaded" \
+    || bad "unload during a running load: rmmod='$(calls rmmod)' rc=$RC module dir $(moddir), lock during insmod: $(cat "$W/lock.seen" 2>/dev/null), status='$(cat "$W/run/status" 2>/dev/null)'"
+  # 18 leds takes the same lock (it rewrites the checks file that load writes)
+  fixture; run load; : > "$W/logger.lock"; run leds
+  [ "$(cat "$W/logger.lock")" = held ] && ok "leds -> runs under the lock" || bad "leds: lock while it logged: '$(cat "$W/logger.lock")'"
+  # 19 the wait for the lock is bounded: with the lock held elsewhere for longer, a load still ends by itself and says so
+  fixture; ( exec 8>"$W/run/lock"; flock 8; exec sleep 60 ) & holder=$!
+  wait_lock held || bad "the test's lock holder did not get the lock"
+  LOCKW=2 RUNPRE="timeout 25" run load; kill $holder 2>/dev/null; wait $holder 2>/dev/null
+  [ "$RC" = 0 ] && [ -n "$(calls insmod)" ] && grep -q 'going on without it' "$W/logger.calls" \
+    && ok "lock held elsewhere -> load gives up waiting after SDX_LOCK_WAIT, goes on and logs it" || bad "bounded wait: rc=$RC (124 = still waiting after 25 s) insmod='$(calls insmod)' log='$(calls logger | tail -2)'"
+  # 20 the lock file cannot be opened: same, the loader goes on
+  fixture; mkdir "$W/run/lock"; run load 2>/dev/null
+  [ "$RC" = 0 ] && [ -n "$(calls insmod)" ] && grep -q 'going on without it' "$W/logger.calls" && ok "lock file cannot be opened -> load goes on and logs it" || bad "lock not openable: rc=$RC insmod='$(calls insmod)'"
+  # 21 what the notify script leaves running must not keep the lock
+  fixture; mkdir -p "$W/oldplugin"
+  printf '#!/bin/bash\necho "$*" >> "$FAKE/notify.calls"\nsleep 60 &\necho $! > "$FAKE/left.pid"\n' > "$W/bin/notify"
+  run load
+  [ -s "$W/left.pid" ] && [ "$(cat "$W/lock.seen")" = held ] && lock_free && ok "a process the notify script leaves behind does not hold the lock" \
+    || bad "notify child: left.pid '$(cat "$W/left.pid" 2>/dev/null)', lock during insmod: $(cat "$W/lock.seen" 2>/dev/null), lock after the run: $(lock_free && echo free || echo held)"
+  kill "$(cat "$W/left.pid" 2>/dev/null)" 2>/dev/null
+  # 22 a loader that died (kill -9, with its insmod) does not block the next run: the lock ends with its processes, the file stays
+  fixture; FAKE_INSMOD_HANG=60 RUNPRE=setsid run load & bg=$!
+  wait_file "$W/insmod.calls" || bad "the background load did not reach insmod within 15 s"
+  held=$(lock_free && echo free || echo held)
+  pg=$(cat "$W/insmod.pgid" 2>/dev/null)   # the loader's own process group (setsid), never this script's
+  [ -n "$pg" ] && [ "$pg" != "$(awk '{print $5}' /proc/$$/stat)" ] && kill -9 -- "-$pg"; wait $bg 2>/dev/null
+  wait_lock free; after=$(lock_free && echo free || echo held)
+  LOCKW=5 run load
+  [ "$held" = held ] && [ "$after" = free ] && [ -e "$W/run/lock" ] && [ "$RC" = 0 ] && [ "$(calls insmod | wc -l)" = 2 ] && ! grep -q 'going on without it' "$W/logger.calls" \
+    && ok "loader killed while it held the lock -> the next load gets the lock at once (lock file still there)" \
+    || bad "dead holder: lock before the kill $held, after it $after, next load rc=$RC, insmod calls $(calls insmod | wc -l), log='$(calls logger | tail -1)'"
 }
+# the plugin file starts the loader detached (setsid, background, no terminal), so nothing the loader waits for holds up the boot
+grep -qxF 'setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;' "$ROOT/synology-expansion.plg" \
+  && ok "plugin file: the loader is started detached" || bad "plugin file: no detached start line for the loader"
 
 LOADER=$LOADER0; suite
 CLEAN_FAILS=$fails
@@ -152,6 +218,10 @@ mutant no_pmp      's/^    ls -d "\$SYS\/class\/ata_link\/link\$\{a#ata\}\."\* >
 mutant leds_never 's/^  if cfg_on DS_LEDS; then want=1; else want=0; fi$/  want=0/'
 mutant pch_unchecked 's/^  elif \[ \$want = 1 \] && \[ "\$pch" = 1 \]; then/  elif [ $want = 1 ]; then/'
 mutant exit_rc     's/^  load\)   do_load; exit 0 ;;$/  load)   do_load; exit 1 ;;/'
+mutant rmmod_first 's/^    replace=1$/    "$RMMOD" synology_dx >\/dev\/null 2>\&1; replace=1/'
+mutant no_lock     's/^case "\$\{1:-load\}" in load\|unload\|leds\) lock ;; esac$/:/'
+mutant lock_no_limit 's/flock -w "\$LOCK_WAIT" 9/flock 9/'
+mutant lock_to_notify 's/ -i "warning" >\/dev\/null 2>&1 9>&-$/ -i "warning" >\/dev\/null 2>\&1/'
 LOADER=$LOADER0
 
 # status page: the PHP tests must pass on the real library and fail on broken ones
