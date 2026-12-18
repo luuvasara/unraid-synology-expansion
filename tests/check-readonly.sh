@@ -108,6 +108,34 @@ if [ "$mode" = src ]; then
   fw=$(printf '%s\n' "$code" | grep -cE 'sdx_ds_reg\(c, SDX_DS_GPIO_FUNC, true, ')
   [ "$fw" = 2 ] || bad "expected exactly two named GPIO_ACTIVE writes (DSM init, sdx_ds_write_func), found $fw"
   printf '%s\n' "$code" | grep -B1 -E 'sdx_ds_reg\(c, SDX_DS_GPIO_FUNC, true, &w\);' | grep -qE '^\s*w = SDX_DS_FUNC_DSM;$' || bad "DSM init GPIO_ACTIVE value changed"
+  # 0.7.1 (F106): the load values (orange pins floating) are written back only from sdx_ds_unpark_locked, under
+  # sdx_pch_lock and only while the module does not hold GPIO 49 high; LEDs off parks first (orange driven low,
+  # GPIO 49 released); unload parks every controller, then unparks. tests/test-f106-sim.sh runs the same code.
+  [ "$(printf '%s\n' "$code" | cnt 'sdx_ds_reg\(c, sdx_ds_addr\[[^]]*\], true, ')" = 1 ] || bad "F106: load values written from more than one place"
+  uf=$(printf '%s\n' "$code" | awk '/^static void sdx_ds_unpark_locked\(/,/^}/')
+  [ -n "$uf" ] || bad "F106: sdx_ds_unpark_locked() not found"
+  l_l=$(printf '%s\n' "$uf" | grep -nE '^\s*mutex_lock\(&sdx_pch_lock\);\s*$' | head -1 | cut -d: -f1)
+  l_c=$(printf '%s\n' "$uf" | grep -nE '^\s*if \(c->touched && !c->enabled && !sdx_pch\.on\) \{\s*$' | head -1 | cut -d: -f1)
+  l_w=$(printf '%s\n' "$uf" | grep -nE '^\s*sdx_ds_reg\(c, sdx_ds_addr\[i\], true, &c->saved\[i\]\);\s*$' | head -1 | cut -d: -f1)
+  l_u=$(printf '%s\n' "$uf" | grep -nE '^\s*mutex_unlock\(&sdx_pch_lock\);\s*$' | tail -1 | cut -d: -f1)
+  [ -n "$l_l" ] && [ -n "$l_c" ] && [ -n "$l_w" ] && [ -n "$l_u" ] && [ "$l_l" -lt "$l_c" ] && [ "$l_c" -lt "$l_w" ] && [ "$l_w" -lt "$l_u" ] \
+    || bad "F106: load values not behind sdx_pch_lock + 'parked and GPIO 49 not ours'"
+  pk=$(printf '%s\n' "$code" | awk '/^static void sdx_ds_park_locked\(/,/^}/')
+  [ -n "$pk" ] || bad "F106: sdx_ds_park_locked() not found"
+  l_z=$(printf '%s\n' "$pk" | grep -nE '^\s*c->fault = c->blink = c->locate = 0;\s*$' | head -1 | cut -d: -f1)
+  l_a=$(printf '%s\n' "$pk" | grep -nE '^\s*sdx_ds_apply_locked\(c\);\s*$' | head -1 | cut -d: -f1)
+  l_p=$(printf '%s\n' "$pk" | grep -nE '^\s*sdx_pch_put\(\);\s*$' | head -1 | cut -d: -f1)
+  [ -n "$l_z" ] && [ -n "$l_a" ] && [ -n "$l_p" ] && [ "$l_z" -lt "$l_a" ] \
+    || bad "F106: park does not drive orange low (masks 0, then apply) and release GPIO 49"
+  [ "$(printf '%s\n' "$code" | cnt '^\s*sdx_pch_put\(\);')" = 1 ] || bad "F106: GPIO 49 released from another place than park"
+  sf=$(printf '%s\n' "$code" | awk '/^static ssize_t sdx_ds_store\(/,/^}/')
+  l_p=$(printf '%s\n' "$sf" | grep -nE '^\s*sdx_ds_park_locked\(c\);\s*$' | head -1 | cut -d: -f1)
+  l_u=$(printf '%s\n' "$sf" | grep -nE '^\s*sdx_ds_unpark_locked\(c\);\s*$' | head -1 | cut -d: -f1)
+  [ -n "$l_p" ] && [ -n "$l_u" ] && [ "$l_p" -lt "$l_u" ] || bad "F106: leds_enabled=0 does not park before unpark"
+  df=$(printf '%s\n' "$code" | awk '/^static void sdx_ds_detach\(/,/^}/')
+  l_p=$(printf '%s\n' "$df" | grep -nE '^\s*sdx_ds_park_locked\(c\);\s*$' | head -1 | cut -d: -f1)
+  l_u=$(printf '%s\n' "$df" | grep -nE 'sdx_ds_unpark_(all\(\)|locked\(c\));' | head -1 | cut -d: -f1)
+  [ -n "$l_p" ] && [ -n "$l_u" ] && [ "$l_p" -lt "$l_u" ] || bad "F106: unload unparks before every controller is parked"
   for g in '#define SDX_DS_GPIO_OUT\s+0x07071020u' '#define SDX_DS_GPIO_OE\s+0x07071024u' '#define SDX_DS_GPIO_FUNC\s+0x07071058u' \
            '#define SDX_DS_WIN_ADDR\s+0xA8$' '#define SDX_DS_WIN_DATA\s+0xAC$' '#define SDX_DS_FUNC_DSM\s+0x00B6D8D1u' \
            '#define SDX_DS_FUNC_OUT\s+5u' '#define SDX_DS_GREEN_MASK\s+0x0fu' 'if \(\(v & ~0xfffu\) != \(SDX_DS_FUNC_DSM & ~0xfffu\)\)' \

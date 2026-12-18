@@ -1685,19 +1685,6 @@ static noinline __attribute__((__noipa__)) int sdx_ds_reg(struct sdx_ds *c, u32 
 	return 0;
 }
 
-/* caller holds c->mlock: put back what was found at load (FUNC first, then OUT, OE) */
-static void sdx_ds_restore_locked(struct sdx_ds *c)
-{
-	int i;
-
-	for (i = 2; i >= 0; i--)
-		sdx_ds_reg(c, sdx_ds_addr[i], true, &c->saved[i]);
-	if (c->enabled)
-		sdx_pch_put();		/* the last controller off: GPIO 49 back */
-	c->enabled = false;
-	c->touched = false;
-	c->fault = c->blink = c->locate = 0;
-}
 
 /* 0.7.0: the blink work. Ticks every SDX_DS_TICK_MS while any enabled controller has a blink or locate bit. */
 static unsigned int sdx_ds_ticks;
@@ -1733,6 +1720,56 @@ static void sdx_ds_apply_locked(struct sdx_ds *c)
 		sdx_ds_reg(c, SDX_DS_GPIO_OUT, true, &w);
 	if (func != c->func_cur && !sdx_ds_write_func(c, func))
 		c->func_cur = func;
+}
+
+/*
+ * 0.7.1 (F106): LEDs off in two steps. The load values float the orange pins (OE 0xffffffff), and a floating
+ * orange pin lights while PCH GPIO 49 is high: writing them back while another controller still holds GPIO 49
+ * lit all four bays of this controller, empty bays too. So leds_enabled=0 first parks the controller (the DSM
+ * state with every orange bit driven low, GPIO_ACTIVE back to DSM's word) and releases GPIO 49; the load values
+ * go back only while the module does not hold GPIO 49 high (sdx_ds_unpark_locked).
+ * Parked = touched && !enabled. Caller holds c->mlock.
+ */
+static void sdx_ds_park_locked(struct sdx_ds *c)
+{
+	if (!c->enabled)
+		return;
+	c->fault = c->blink = c->locate = 0;
+	sdx_ds_apply_locked(c);	/* orange bits 4-7 low, still driven (OE 0 since the DSM init) */
+	c->enabled = false;
+	sdx_pch_put();		/* the last controller off: GPIO 49 back */
+}
+
+/* caller holds c->mlock: a parked controller gets what was found at load (FUNC first, then OUT, OE), only
+ * while GPIO 49 is not held high by the module; sdx_pch_lock is held across, so no controller can raise it
+ * between the check and the writes (lock order: mlock, then sdx_pch_lock, as in sdx_pch_get) */
+static void sdx_ds_unpark_locked(struct sdx_ds *c)
+{
+	int i;
+
+	mutex_lock(&sdx_pch_lock);
+	if (c->touched && !c->enabled && !sdx_pch.on) {
+		for (i = 2; i >= 0; i--)
+			sdx_ds_reg(c, sdx_ds_addr[i], true, &c->saved[i]);
+		c->touched = false;
+	}
+	mutex_unlock(&sdx_pch_lock);
+}
+
+/* every parked controller, one mlock at a time (never two at once) */
+static void sdx_ds_unpark_all(void)
+{
+	int i;
+
+	for (i = 0; i < SDX_DS_MAX; i++) {
+		struct sdx_ds *c = sdx_ds_ctl[i];
+
+		if (!c)
+			continue;
+		mutex_lock(&c->mlock);
+		sdx_ds_unpark_locked(c);
+		mutex_unlock(&c->mlock);
+	}
 }
 
 static void sdx_ds_tick(struct work_struct *work)
@@ -1814,6 +1851,7 @@ static ssize_t sdx_ds_store(struct kobject *kobj, struct attribute *attr, const 
 	unsigned int v;
 	u32 w;
 	int rc = 0;
+	bool unpark = false;
 
 	if (kstrtouint(buf, 0, &v))
 		return -EINVAL;
@@ -1835,7 +1873,9 @@ static ssize_t sdx_ds_store(struct kobject *kobj, struct attribute *attr, const 
 			c->func_cur = SDX_DS_FUNC_DSM;
 			sdx_pch_get();	/* DSM: GPIO 49 high with the first LED on */
 		} else if (!v && c->touched) {
-			sdx_ds_restore_locked(c);
+			sdx_ds_park_locked(c);
+			sdx_ds_unpark_locked(c);	/* load values now if GPIO 49 went low */
+			unpark = true;		/* and every other parked controller, after mlock */
 		}
 	} else if (f == DS_FAULT || f == DS_BLINK || f == DS_LOCATE) {
 		if (v > 0xf) {
@@ -1867,6 +1907,8 @@ static ssize_t sdx_ds_store(struct kobject *kobj, struct attribute *attr, const 
 			pci_name(c->pdev), attr->name, v, r[0], r[1], r[2]);
 	}
 	mutex_unlock(&c->mlock);
+	if (unpark)
+		sdx_ds_unpark_all();
 	return rc ? rc : len;
 }
 
@@ -1960,6 +2002,7 @@ static void sdx_ds_attach(void)
 /* unload: write the load values back where we wrote, then drop sysfs and references */
 static void sdx_ds_detach(void)
 {
+	bool was[SDX_DS_MAX] = { false };
 	int i;
 
 	if (sdx_pch_group_added) {
@@ -1971,16 +2014,28 @@ static void sdx_ds_detach(void)
 			kobject_del(&sdx_ds_ctl[i]->kobj);	/* drains show/store */
 	WRITE_ONCE(sdx_ds_stopping, true);
 	cancel_delayed_work_sync(&sdx_ds_work);	/* a running tick finishes, none is queued again */
+	for (i = 0; i < SDX_DS_MAX; i++) {	/* F106: every controller parked first, so GPIO 49 drops ... */
+		struct sdx_ds *c = sdx_ds_ctl[i];
+
+		if (!c)
+			continue;
+		mutex_lock(&c->mlock);
+		was[i] = c->touched;
+		sdx_ds_park_locked(c);
+		mutex_unlock(&c->mlock);
+	}
+	sdx_ds_unpark_all();			/* ... before any orange pin floats again */
 	for (i = 0; i < SDX_DS_MAX; i++) {
 		struct sdx_ds *c = sdx_ds_ctl[i];
 
 		if (!c)
 			continue;
 		mutex_lock(&c->mlock);
-		if (c->touched) {
-			sdx_ds_restore_locked(c);
+		if (c->touched)
+			pr_warn("ds %s: unload: GPIO 49 still high (see pch): left parked, orange driven low\n",
+				pci_name(c->pdev));
+		else if (was[i])
 			pr_warn("ds %s: unload: GPIO back to the values at load\n", pci_name(c->pdev));
-		}
 		mutex_unlock(&c->mlock);
 		pci_dev_put(c->pdev);
 		sdx_ds_ctl[i] = NULL;
@@ -2288,4 +2343,4 @@ module_exit(sdx_exit);
 
 MODULE_DESCRIPTION("Synology DX1215 (88SM9705 PMP) GPIO: fan level and disk LEDs; DS2415+ 88SE9215 bay LEDs + PCH GPIO 49 orange enable (phase 3)");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.7.0");
+MODULE_VERSION("0.7.1");

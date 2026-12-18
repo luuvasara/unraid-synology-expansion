@@ -141,6 +141,24 @@ enc_mut enc_ds_func_hi  's/if \(\(v & ~0xfffu\) != \(SDX_DS_FUNC_DSM & ~0xfffu\)
 enc_mut enc_ds_func_sh   's/\| \(SDX_DS_FUNC_OUT << \(3 \* p\)\);/| (SDX_DS_FUNC_OUT << (3 * p + 1));/'
 enc_mut enc_ds_outled  's/\| \(\(green\) & SDX_DS_GREEN_MASK\) \|/| (green) |/'
 enc_mut enc_ds_outnew  's/\(\(\(m\) << SDX_DS_FAULT_SHIFT\) & SDX_DS_FAULT_MASK\)\)/((m) << SDX_DS_FAULT_SHIFT))/'
+# 0.7.1 (F106): LEDs off parks (orange driven low) and writes the load values back only while GPIO 49 is not ours.
+# Each mutant must be rejected by check-readonly src AND (sim_mut) by the simulation tests/test-f106-sim.sh.
+sim_mut() {
+  mk "$@" || return
+  if "$HERE/check-readonly.sh" src "$W/$1" >/dev/null; then echo "FAIL: src mutant $1 accepted"; rc=1;
+  else echo "ok: src mutant $1 rejected"; rejected=$((rejected + 1)); fi
+  "$HERE/test-f106-sim.sh" "$W/$1" > "$W/$1/sim.log" 2>&1; s=$?
+  made=$((made + 1))
+  if [ "$s" = 1 ]; then echo "ok: sim mutant $1 rejected ($(grep -cE '^FAIL' "$W/$1/sim.log") FAIL lines)"; rejected=$((rejected + 1))
+  else echo "FAIL: sim mutant $1: rc $s (want 1)"; sed 's/^/  /' "$W/$1/sim.log" | tail -5; rc=1; fi
+}
+"$HERE/test-f106-sim.sh" "$SRC" > "$W/_sim.log" 2>&1 || { echo "FAIL: the simulation rejects the clean source"; tail -5 "$W/_sim.log"; rc=1; }
+sim_mut f106_unpark_any    synology_dx.c 's/if \(c->touched && !c->enabled && !sdx_pch\.on\) \{/if (c->touched \&\& !c->enabled) {/'
+sim_mut f106_park_no_apply synology_dx.c 's/^\tsdx_ds_apply_locked\(c\);(\t\/\* orange bits 4-7 low)/\t;$1/'
+sim_mut f106_store_no_park synology_dx.c 's/^\t\t\tsdx_ds_park_locked\(c\);$//'
+sim_mut f106_detach_no_unpark synology_dx.c 's/^\tsdx_ds_unpark_all\(\);(\t+\/\* \.\.\. before)/\t;$1/'
+sim_mut f106_load_in_park  synology_dx.c 's/^(\tc->enabled = false;)$/$1\n\tfor (int k = 2; k >= 0; k--)\n\t\tsdx_ds_reg(c, sdx_ds_addr[k], true, \&c->saved[k]);/'
+src_mut f106_unlocked      synology_dx.c 'BEGIN { undef $/ } s/(static void sdx_ds_unpark_locked\(struct sdx_ds \*c\)\n\{\n\tint i;\n\n)\tmutex_lock\(&sdx_pch_lock\);\n/$1/'
 enc_mut enc_no_wctl    's/#define SDX_R_SEL\(p, rctl_low\)\t\(SDX_R_WCTL \| /#define SDX_R_SEL(p, rctl_low)\t(/'
 enc_mut enc_rctl_swap  's/\(\(rctl_low\) \? 0u : SDX_R_RCTL\)/((rctl_low) ? SDX_R_RCTL : 0u)/'
 enc_mut enc_page_shift 's/\(\(\(p\) & 3u\) << 17\)/(((p) \& 3u) << 16)/'

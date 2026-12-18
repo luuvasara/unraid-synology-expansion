@@ -1,4 +1,4 @@
-# synology_dx: DX1215 kernel module (0.7.0)
+# synology_dx: DX1215 kernel module (0.7.1)
 
 Written: 2026-10-25. Out-of-tree Linux module for the Synology DX1215 expansion unit (four
 Marvell 88SM9705 port multipliers behind the DS2415+'s 88SE9235) on Unraid 7.3.4,
@@ -31,6 +31,28 @@ the 16-bit register number in HOB_FEATURE (mainline `sata_pmp_read` truncates it
 
 Phase 1 ran on the box 2026-10-25 (`experiments/2026-10-25-synology-dx-phase1/RESULT.md`): all
 as expected, idle 0x3a0 = 0x0006c000, 0x3a4 = 0x000fffff on all four PMPs.
+
+## 0.7.1 (branch feat/led-unify, 2026-12-18): LEDs off without orange (F106), NOT yet run on the box
+
+Seen on camera 2026-12-18 (run 2, step B1, with 0.6.1): `ds/<pci>/leds_enabled=0` on one controller while another kept
+`leds_enabled=1` lit all four orange LEDs of the first one, empty bays too. The load values put back (OE 0xffffffff,
+GPIO_ACTIVE 0x2db6c688) leave the orange pins floating, and a floating orange pin lights while PCH GPIO 49 is high,
+which it stays for the other controller. Unload had the same order (each controller back to its load values while
+GPIO 49 was still high for the ones not done yet), so it lit them for a moment.
+
+- LEDs off now parks the controller first: `fault_mask`, `green_blink` and `locate` to 0 and applied (orange bits 4-7
+  low and still driven, OE 0 since the DSM init; GPIO_ACTIVE back to DSM's word), then GPIO 49 is released.
+- The load values go back only from `sdx_ds_unpark_locked()`, under `sdx_pch_lock` and only while the module does not
+  hold GPIO 49 high. A controller switched off while another is on stays parked (dark) and gets its load values when
+  the last one is switched off or at unload. Parked = `touched` and not `enabled`; `ds/<pci>/leds_enabled` reads 0.
+- Unload parks every controller (the last one drops GPIO 49), then puts the load values back. If GPIO 49 could not be
+  put back (see `ds/pch`), the controllers stay parked, orange driven low, and the log says so.
+- Tests: `tests/test-f106-sim.sh` runs the module's own on/off code (extracted verbatim by `tests/f106-sim/extract.py`)
+  against three simulated 9215s and GPIO 49 and checks after every register write, every sysfs write and the unload
+  that no controller being switched off shows orange (orange model from the camera: load values + GPIO 49 = orange,
+  DSM init = dark, a fault bit = that bay). The 0.7.0 code fails it (102 failures), 0.7.1 passes (102 writes checked).
+  `check-readonly.sh src` checks the same order statically; `test-check-can-fail.sh` has six F106 mutants (five also
+  through the simulation), all rejected.
 
 ## 0.7.0 (branch feat/led-unify, 2026-12-18): sleep blink and Locate on the DS2415+ bays, NOT yet run on the box
 
