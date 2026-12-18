@@ -27,9 +27,10 @@ bad() { echo "FAIL: $1"; fails=$((fails+1)); }
 # a short copy of it: the whole script with only its first mutant, so a run takes a second
 canfail_copy() {  # directory
   mkdir -p "$1/tests" "$1/src" && cp "$ROOT"/src/synology_dx.c "$ROOT"/src/sdx_gpio.h "$ROOT"/src/Kbuild "$1/src/" \
-    && cp "$HERE/check-readonly.sh" "$HERE/test-encoding.c" "$1/tests/" || return 1
-  awk '/^(src_mut|enc_mut) / { if (n++) next } { print }' "$HERE/test-check-can-fail.sh" > "$1/tests/test-check-can-fail.sh" || return 1
-  [ "$(grep -cE '^(src_mut|enc_mut) ' "$1/tests/test-check-can-fail.sh")" = 1 ] && grep -q '^src_mut ' "$1/tests/test-check-can-fail.sh"
+    && cp "$HERE/check-readonly.sh" "$HERE/test-encoding.c" "$HERE/test-f106-sim.sh" "$HERE/test-alert-sim.sh" "$1/tests/" \
+    && cp -r "$HERE/f106-sim" "$HERE/alert-sim" "$1/tests/" || return 1   # the clean-source simulations run first (0.7.1, 0.8.0)
+  awk '/^(src_mut|enc_mut|sim_mut|asim_mut) / { if (n++) next } { print }' "$HERE/test-check-can-fail.sh" > "$1/tests/test-check-can-fail.sh" || return 1
+  [ "$(grep -cE '^(src_mut|enc_mut|sim_mut|asim_mut) ' "$1/tests/test-check-can-fail.sh")" = 1 ] && grep -q '^src_mut ' "$1/tests/test-check-can-fail.sh"
 }
 outside_before=$([ -e /mutants ] && echo yes || echo no)
 
