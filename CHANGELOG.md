@@ -2,6 +2,13 @@
 
 Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file.
 
+## 2026.12.18a
+- New name: Synology Expansion (was Synology Expansion Unit Driver), in the Utilities menu, the page title, the Plugins page and its notifications. The plugin ID synology-expansion, its settings, the driver synology_dx and its paths stay as they are, so nothing needs to be moved or set again.
+- The author is luuvasara, on the Plugins page and on the About tab ("Synology Expansion is by luuvasara."). The Plugins page said "synology-hardware project", the name of the companion plugin.
+- Needs Unraid 7.3.4 or newer (was 7.0.0). The package has driver builds only for the kernels of Unraid 7.3.4 to 7.4.1; on an older release the plugin installed but loaded no driver, and said so in the syslog and a notification.
+- This release also carries the changes of 2026.12.11a below, which was not published on its own.
+- Driver unchanged (synology_dx 0.6.1).
+
 ## 2026.12.11a
 - An update that brings a changed driver now replaces the loaded one only after everything the new one needs has been checked (the unit's port multipliers are found, the kernel address is valid). Before, the loaded driver was unloaded first, so a failed check left the unit without fan control and bay LEDs until a later load worked; the refusal now says that the loaded driver stays in use. If the new driver cannot be loaded after the old one was unloaded, the message says that no driver is loaded.
 - Loading, unloading and the page's Apply for the bay LEDs now run one at a time. Before, removing the plugin while it was still loading the driver (right after an install or a boot) could leave the driver loaded without its plugin until the next reboot. The wait is limited to 60 seconds and the boot still does not wait for the loader.

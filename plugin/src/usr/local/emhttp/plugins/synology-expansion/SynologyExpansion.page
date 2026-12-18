@@ -1,6 +1,6 @@
 Menu="Utilities"
 Type="xmenu"
-Title="Synology Expansion Unit Driver"
+Title="Synology Expansion"
 Icon="synology-expansion.png"
 Tag="server"
 Tabs="true"

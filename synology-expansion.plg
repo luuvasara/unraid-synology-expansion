@@ -1,14 +1,15 @@
 <?xml version='1.0' standalone='yes'?>
 <!DOCTYPE PLUGIN [
   <!ENTITY name    "synology-expansion">
-  <!ENTITY version "2026.12.11a">
+  <!ENTITY author  "luuvasara">
+  <!ENTITY version "2026.12.18a">
   <!ENTITY gitURL  "https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main">
   <!ENTITY pluginURL "&gitURL;/synology-expansion.plg">
   <!ENTITY pkg     "synology-expansion-&version;-x86_64-1.txz">
   <!ENTITY pkgURL  "&gitURL;/packages/&pkg;">
-  <!ENTITY md5     "403892f6332ef8fb4c9e845d2e08bd97">
+  <!ENTITY md5     "cd2c3a3ea7b9f91c249bcbeeea219498">
 ]>
-<!-- Written: 2026-10-25. "Synology Expansion Unit Driver": kernel module synology_dx for Synology expansion
+<!-- Written: 2026-10-25. "Synology Expansion" (until 2026.12.11a "Synology Expansion Unit Driver"): kernel module synology_dx for Synology expansion
      units on the 88SM9705 port multiplier (tested: DX1215), one build per Unraid kernel inside the package
      (kmod/<uname -r>/). Plugin ID until 2026.10.25a: synology-dx; renamed to synology-expansion in 2026.10.25b
      (versions continue). The module name synology_dx and its sysfs/hwmon paths are a stable API and did not
@@ -16,9 +17,16 @@
      https://raw.githubusercontent.com/luuvasara/unraid-synology-expansion/main/synology-expansion.plg (or plugin install
      <that URL>); the package is downloaded from packages/ in the same repository and MD5-checked.
      Bump &version; on EVERY change. &md5; is filled in by build.sh; never edit it by hand. -->
-<PLUGIN name="&name;" author="synology-hardware project" version="&version;" min="7.0.0" launch="Utilities/SynologyExpansion" pluginURL="&pluginURL;" support="https://github.com/luuvasara/unraid-synology-expansion/issues">
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.3.4" launch="Utilities/SynologyExpansion" pluginURL="&pluginURL;" support="https://github.com/luuvasara/unraid-synology-expansion/issues">
 
 <CHANGES>
+###2026.12.18a
+- New name: Synology Expansion (was Synology Expansion Unit Driver), in the Utilities menu, the page title, the Plugins page and its notifications. The plugin ID synology-expansion, its settings, the driver synology_dx and its paths stay as they are, so nothing needs to be moved or set again.
+- The author is luuvasara, on the Plugins page and on the About tab ("Synology Expansion is by luuvasara."). The Plugins page said "synology-hardware project", the name of the companion plugin.
+- Needs Unraid 7.3.4 or newer (was 7.0.0). The package has driver builds only for the kernels of Unraid 7.3.4 to 7.4.1; on an older release the plugin installed but loaded no driver, and said so in the syslog and a notification.
+- This release also carries the changes of 2026.12.11a below, which was not published on its own.
+- Driver unchanged (synology_dx 0.6.1).
+
 ###2026.12.11a
 - An update that brings a changed driver now replaces the loaded one only after everything the new one needs has been checked (the unit's port multipliers are found, the kernel address is valid). Before, the loaded driver was unloaded first, so a failed check left the unit without fan control and bay LEDs until a later load worked; the refusal now says that the loaded driver stays in use. If the new driver cannot be loaded after the old one was unloaded, the message says that no driver is loaded.
 - Loading, unloading and the page's Apply for the bay LEDs now run one at a time. Before, removing the plugin while it was still loading the driver (right after an install or a boot) could leave the driver loaded without its plugin until the next reboot. The wait is limited to 60 seconds and the boot still does not wait for the loader.
@@ -111,7 +119,7 @@ setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;
 echo "synology-expansion: loader started in the background (syslog tag synology-expansion, status: /usr/local/emhttp/plugins/&name;/scripts/sdx-load status)"
 MODE=; OLD=
 read -r MODE OLD 2&gt;/dev/null &lt;/var/run/&name;/install-from
-FIRST_RUN="Utilities, Synology Expansion Unit Driver says whether the driver loaded. Install the Synology Hardware plugin too for fan control." \
+FIRST_RUN="Utilities, Synology Expansion says whether the driver loaded. Install the Synology Hardware plugin too for fan control." \
   /usr/local/emhttp/plugins/&name;/kit/install-notes.sh "&version;" "$MODE" "$OLD" || true
 rm -f /var/run/&name;/install-from
 exit 0

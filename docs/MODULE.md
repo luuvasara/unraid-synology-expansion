@@ -103,7 +103,7 @@ back exactly; STOP set page 2 bits 0 AND 1 within 5 s (two fan alarms), the time
   `pwm1` (255 full, 128 middle, 64 low, 0 during a stop test; writes: > 128 full, > 64 middle,
   else low, never STOP), `pwm1_enable` (always 1). Reads go through the same 30 s cache; writes
   through the same `sdx_unit_set_level()` as `unit/fan_level`.
-- Packaged as its own Unraid plugin, "Synology Expansion Unit Driver", ID `synology-expansion`
+- Packaged as its own Unraid plugin, "Synology Expansion" (until 2026.12.11a "Synology Expansion Unit Driver"), ID `synology-expansion`
   (2026.10.25a was ID `synology-dx`): `plugin/` (README there). The module name `synology_dx`, its
   sysfs `/sys/kernel/synology_dx/` and hwmon `synology_dx` are the stable interface synology-hw
   consumes; they stay as they are whatever the plugin is called.

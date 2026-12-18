@@ -58,7 +58,7 @@ status() { echo "$(date '+%F %T') $*" > "$RUN/status" 2>/dev/null; }
 # warn: syslog + Unraid notification (if the notify script exists) + status line
 warn() {  # message [subject]
   log "$1"; status "$1"
-  [ -x "$NOTIFY" ] && "$NOTIFY" -e "synology-expansion" -s "${2:-Synology expansion unit driver not loaded}" -d "$1" -i "warning" >/dev/null 2>&1 9>&-
+  [ -x "$NOTIFY" ] && "$NOTIFY" -e "synology-expansion" -s "${2:-Synology Expansion: driver not loaded}" -d "$1" -i "warning" >/dev/null 2>&1 9>&-
   return 0
 }
 

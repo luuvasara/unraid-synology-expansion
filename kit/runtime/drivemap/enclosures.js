@@ -63,7 +63,7 @@
     if (root.querySelector('.enc-loc')) poll();
 
     /* the live front view: every 10 s while the page is visible, the trays are redrawn from action=view */
-    var STATES = ['active', 'new', 'standby', 'invalid', 'disabled', 'missing', 'unknown', 'empty'];
+    var STATES = ['active', 'new', 'standby', 'invalid', 'disabled', 'missing', 'gone', 'unknown', 'empty'];
     function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
     function svgTray(g, b) {   // a tray of the drawing: same children for every state, only texts and classes change
       var set = function (cls, t) { var e = g.querySelector('.' + cls); if (e) e.textContent = t; };
@@ -71,7 +71,7 @@
       var bad = b.smart === 'error' || b.smart === 'failed';
       g.classList.toggle('enc-smart-bad', !!b.device && bad);
       set('enc-t-temp', typeof b.temp_short === 'string' ? b.temp_short : '');
-      set('enc-t-dev', b.device || 'empty');
+      set('enc-t-dev', b.device || (b.state === 'gone' ? 'gone' : 'empty'));
       var slot = b.device ? (b.slot || '-') : '', max = g.classList.contains('enc-tray-s') ? 6 : 8;
       set('enc-t-slot', slot.length > max ? slot.slice(0, max - 1) + '\u2026' : slot);
     }
@@ -85,7 +85,7 @@
       var name = li.querySelector('.enc-bay-name'), keep = name ? name.textContent : li.dataset.encBay;
       while (li.firstChild) li.removeChild(li.firstChild);
       li.appendChild(el('span', 'enc-bay-name', keep));
-      if (!b.device) { li.appendChild(el('span', 'enc-bay-empty', 'empty')); return; }
+      if (!b.device) { li.appendChild(el('span', 'enc-bay-empty', b.state === 'gone' ? 'drive gone' : 'empty')); return; }
       var dev = el('span', 'enc-bay-dev'), i = el('i', 'fa ' + String(b.icon || '').replace(/[^a-z0-9 -]/g, ''));
       i.setAttribute('aria-hidden', 'true'); dev.appendChild(i); dev.appendChild(document.createTextNode(' ' + b.device));
       li.appendChild(dev); li.appendChild(el('span', 'enc-bay-slot', b.slot || '-')); li.appendChild(el('span', 'enc-bay-temp', b.temp));

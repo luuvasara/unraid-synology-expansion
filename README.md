@@ -1,6 +1,6 @@
-<img src="icon.png" width="96" alt="Synology Expansion Unit Driver">
+<img src="icon.png" width="96" alt="Synology Expansion">
 
-# Synology Expansion Unit Driver: an Unraid plugin for the DX1215 (and DS2415+ bay LEDs)
+# Synology Expansion: an Unraid driver plugin for the DX1215 expansion unit (and DS2415+ bay LEDs)
 
 This plugin exists because of **[synodeb](https://github.com/rylos/synodeb)**: it showed
 that a Synology NAS can run a plain Linux with all its hardware working, and it is the way
@@ -56,7 +56,7 @@ It never blocks the boot, checks the kernel build (sha256, vermagic) before load
 
 Rendered from the page code with example data, not on a real server.
 
-Settings, Utilities, Synology Expansion Unit Driver, Status tab: the verdict and what was checked.
+Settings, Utilities, Synology Expansion, Status tab: the verdict and what was checked.
 
 ![Status: checks](docs/screenshots/driver-checks.png)
 

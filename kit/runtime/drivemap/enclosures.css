@@ -12,6 +12,7 @@
 .enc .enc-row .enc-bay:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .enc .enc-row .enc-bay.enc-locating { outline: 3px solid currentColor; outline-offset: 2px; }
 .enc .enc-row .enc-bay.enc-disabled, .enc .enc-row .enc-bay.enc-missing, .enc .enc-row .enc-bay.enc-invalid { border-width: 3px; }
+.enc .enc-row .enc-bay.enc-gone { border: 2px dashed var(--enc-warn); }
 .enc .enc-bay-name { font-weight: bold; }
 .enc .enc-bay-dev, .enc .enc-bay-slot, .enc .enc-bay-temp, .enc .enc-bay-empty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .enc .enc-bay-empty { font-style: italic; }
@@ -71,7 +72,11 @@
 .enc .enc-new .enc-bar { fill: var(--enc-new); }
 .enc .enc-invalid .enc-bar { fill: var(--enc-invalid); }
 .enc .enc-disabled .enc-bar, .enc .enc-missing .enc-bar { fill: var(--enc-bad); }
+.enc .enc-gone .enc-bar { display: none; }
 .enc .enc-disabled .enc-tray, .enc .enc-missing .enc-tray { stroke: var(--enc-bad); stroke-width: 2.5; }
+.enc .enc-gone .enc-tray { fill: none; stroke: var(--enc-warn); stroke-width: 2; stroke-dasharray: 6 4; }
+.enc .enc-gone .enc-handle { display: none; }
+.enc .enc-svg .enc-gone .enc-t-dev { font-style: italic; }
 .enc .enc-warn { fill: var(--enc-warn); display: none; }
 .enc .enc-smart-bad .enc-warn { display: inline; }
 .enc .enc-lock { fill: none; stroke: var(--enc-line); stroke-width: 1.2; }
@@ -91,5 +96,6 @@
 .enc .enc-legend svg { width: 20px; height: 12px; }
 .enc .enc-key-active { fill: var(--enc-active); } .enc .enc-key-standby { fill: var(--enc-standby); } .enc .enc-key-invalid { fill: var(--enc-invalid); } .enc .enc-key-disabled { fill: var(--enc-bad); }
 .enc .enc-key-warn { fill: var(--enc-warn); }
+.enc .enc-key-gone { fill: none; stroke: var(--enc-warn); stroke-width: 2; stroke-dasharray: 3 2; }
 .enc .enc-key-empty { fill: none; stroke: currentColor; stroke-dasharray: 3 2; }
 .enc .enc-note { max-width: 72em; margin: 4px 0 0; }
