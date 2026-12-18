@@ -2,6 +2,12 @@
 
 Copied by the build from the <CHANGES> block of synology-expansion.plg; edit the .plg, not this file.
 
+## 2026.12.18b
+- Driver synology_dx 0.8.0, with builds for all three kernels (6.18.58, 6.18.60 and 6.18.64).
+- DS2415+ front ALERT LED: new file /sys/kernel/synology_dx/unit/alert_led, 1 = on (the unit blinks it), 0 = off. Other values are refused. The driver switches the LED off when it loads and when it unloads. Synology Hardware 2026.12.18c drives it.
+- DS2415+ bay LEDs: switching a controller's LEDs off (leds_enabled=0) no longer lights its four bays orange. Unloading the driver leaves every bay dark, with no orange flash.
+- DS2415+ bay LEDs: per controller, green_blink (2 s on, 2 s off, for a spun-down disk) and locate (fast orange blink), one bit per bay, for Synology Hardware. Switching a controller off clears both.
+- Tested on the DS2415+ with the 6.18.64 build; the 6.18.58 and 6.18.60 builds are not tested on hardware.
 ## 2026.12.18a
 - New name: Synology Expansion (was Synology Expansion Unit Driver), in the Utilities menu, the page title, the Plugins page and its notifications. The plugin ID synology-expansion, its settings, the driver synology_dx and its paths stay as they are, so nothing needs to be moved or set again.
 - The author is luuvasara, on the Plugins page and on the About tab ("Synology Expansion is by luuvasara."). The Plugins page said "synology-hardware project", the name of the companion plugin.

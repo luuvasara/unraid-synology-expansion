@@ -7,7 +7,7 @@
   <!ENTITY pluginURL "&gitURL;/synology-expansion.plg">
   <!ENTITY pkg     "synology-expansion-&version;-x86_64-1.txz">
   <!ENTITY pkgURL  "&gitURL;/packages/&pkg;">
-  <!ENTITY md5     "cd2c3a3ea7b9f91c249bcbeeea219498">
+  <!ENTITY md5     "88a803d1257ec1d279792378c994b248">
 ]>
 <!-- Written: 2026-10-25. "Synology Expansion" (until 2026.12.11a "Synology Expansion Unit Driver"): kernel module synology_dx for Synology expansion
      units on the 88SM9705 port multiplier (tested: DX1215), one build per Unraid kernel inside the package
