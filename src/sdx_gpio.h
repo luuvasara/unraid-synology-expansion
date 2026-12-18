@@ -151,6 +151,53 @@ static inline int sdx_ds_addr_ok(unsigned int a)
 #define SDX_DS_OUT_NEW(cur, m)	(((cur) & ~SDX_DS_FAULT_MASK) | \
 				 (((m) << SDX_DS_FAULT_SHIFT) & SDX_DS_FAULT_MASK))
 
+/* ---- 0.7.0: software green and blinking on the DS2415+ bays (led-unify, 2026-12-18) ----
+ * GPIO_ACTIVE holds one 3-bit function per GPIO, GPIO n at bits 3n..3n+2. DSM's 0x00B6D8D1 decodes to
+ * GPIO0-3 = 1..4 (the chip's link/activity of ports 0-3 = green) and GPIO4-7 = 5 (pin follows DATA_OUT
+ * bit n = orange; measured 2026-10-26: fault_mask lights orange). HYPOTHESIS until seen on camera:
+ * function 5 on GPIO p (p = 0..3) makes the green pin follow DATA_OUT bit p the same way. The only
+ * GPIO_ACTIVE values the LED path writes are DSM's word with some of the fields 0-3 replaced by 5
+ * (16 words, one per mask); restore writes the word read at load. */
+#define SDX_DS_FUNC_OUT		5u	/* pin function: follows DATA_OUT */
+#define SDX_DS_FUNC_FIELD(p)	(7u << (3 * (p)))
+#define SDX_DS_GREEN_MASK	0x0fu	/* DATA_OUT bits 0-3 = green of ports 0-3 under SDX_DS_FUNC_OUT */
+
+/* DSM's GPIO_ACTIVE with GPIO p switched to DATA_OUT for each bit p of m (m = 0: DSM's word) */
+static inline unsigned int sdx_ds_func_sw(unsigned int m)
+{
+	unsigned int v = SDX_DS_FUNC_DSM, p;
+
+	for (p = 0; p < 4; p++)
+		if (m & (1u << p))
+			v = (v & ~SDX_DS_FUNC_FIELD(p)) | (SDX_DS_FUNC_OUT << (3 * p));
+	return v;
+}
+
+/* a GPIO_ACTIVE word the LED path may write: DSM's word above GPIO3 (bits 12-31), and each of the fields
+ * 0-3 either DSM's value or SDX_DS_FUNC_OUT. That is exactly the 16 sdx_ds_func_sw() words (tests/test-encoding.c). */
+static inline int sdx_ds_func_ok(unsigned int v)
+{
+	unsigned int p, f;
+
+	if ((v & ~0xfffu) != (SDX_DS_FUNC_DSM & ~0xfffu))
+		return 0;
+	for (p = 0; p < 4; p++) {
+		f = (v >> (3 * p)) & 7u;
+		if (f != ((SDX_DS_FUNC_DSM >> (3 * p)) & 7u) && f != SDX_DS_FUNC_OUT)
+			return 0;
+	}
+	return 1;
+}
+
+/* DATA_OUT for an LED state: bits 0-3 green (seen only where the pin is switched), 4-7 orange, rest kept */
+#define SDX_DS_OUT_LED(cur, green, orange) \
+	(((cur) & ~(SDX_DS_GREEN_MASK | SDX_DS_FAULT_MASK)) | ((green) & SDX_DS_GREEN_MASK) | \
+	 (((orange) << SDX_DS_FAULT_SHIFT) & SDX_DS_FAULT_MASK))
+
+/* rhythm in ticks of SDX_DS_TICK_MS: sleep blink 2 s on / 2 s off, locate 0.25 s / 0.25 s (as Asustor Control) */
+#define SDX_DS_TICK_MS		250u
+#define SDX_DS_SLEEP_TICKS	8u
+
 /* ---- 0.6.0: DS2415+ orange enable = Avoton PCH GPIO 49 (research/2026-10-26-ds-orange-led.md) ----
  * GPIOBASE = PCI 00:1f.0 (8086:1f38) config 0x48 & 0xff80 (0x500 on this unit). Second (SUS) bank:
  * USE_SEL2 +0x80 (1 = GPIO), IO_SEL2 +0x84 (0 = output), LVL2 +0x88; GPIO 49 = bit 17 of the bank.

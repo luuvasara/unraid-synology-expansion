@@ -1,4 +1,4 @@
-# synology_dx: DX1215 kernel module (0.6.1)
+# synology_dx: DX1215 kernel module (0.7.0)
 
 Written: 2026-10-25. Out-of-tree Linux module for the Synology DX1215 expansion unit (four
 Marvell 88SM9705 port multipliers behind the DS2415+'s 88SE9235) on Unraid 7.3.4,
@@ -32,7 +32,35 @@ the 16-bit register number in HOB_FEATURE (mainline `sata_pmp_read` truncates it
 Phase 1 ran on the box 2026-10-25 (`experiments/2026-10-25-synology-dx-phase1/RESULT.md`): all
 as expected, idle 0x3a0 = 0x0006c000, 0x3a4 = 0x000fffff on all four PMPs.
 
-## 0.6.0 / 0.6.1 (current, 2026-10-26): DS2415+ orange enable (PCH GPIO 49), deployed and verified
+## 0.7.0 (branch feat/led-unify, 2026-12-18): sleep blink and Locate on the DS2415+ bays, NOT yet run on the box
+
+Goal: the bay LEDs mean what Asustor Control's mean (`research/led-unify/SPEC.md` in the Unraid repo): green steady idle,
+dark flash per I/O (the 9215's own link/activity, unchanged), green 2 s on / 2 s off while the disk is spun down, orange
+steady = fault (`fault_mask`, unchanged), orange 0.25 s / 0.25 s blink = Locate.
+
+- `ds/<pci>/green_blink` (0..15, bit p = port p, needs `leds_enabled=1`): GPIO p's 3-bit function in GPIO_ACTIVE goes from
+  DSM's p+1 (chip link/activity) to 5 (pin follows DATA_OUT bit p), and a delayed work toggles DATA_OUT bit p every 2 s.
+  Clearing the bit puts DATA_OUT bit p to 0 and the function back to DSM's value, so the chip drives green again.
+  HYPOTHESIS until seen on camera: function 5 drives the green pins (GPIO 0-3) from DATA_OUT the way it drives orange
+  (GPIO 4-7, measured 2026-10-26). Polarity does not matter for an even blink.
+- `ds/<pci>/locate` (0..15): orange of those ports blinks 0.25 s / 0.25 s; `fault_mask` stays the steady orange of the
+  other ports and comes back when the bit is cleared. `fault_mask` now reads the mask written (the live bits blink).
+- One delayed work (`SDX_DS_TICK_MS` 250 ms) runs only while some controller has a `green_blink` or `locate` bit;
+  writes happen only when DATA_OUT changes, and nothing is logged per tick.
+- Write guard: the only GPIO_ACTIVE write besides the DSM init and restore is `sdx_ds_write_func()` (noinline, noipa),
+  which refuses every word but the 16 that `sdx_ds_func_ok()` accepts (bits 12-31 = DSM's, each field 0-3 DSM's or 5).
+  `sdx_ds_reg()` and its three-address allowlist are unchanged. DATA_OUT is written only as `SDX_DS_OUT_LED()` (bits 0-7).
+- Unload: every `ds/<pci>` sysfs dir is removed first, then the work is cancelled (`cancel_delayed_work_sync`), then the
+  load values are written back as before.
+- DX1215: nothing new. Its green is the CPLD's (no per-bay software green, so no sleep blink), and its orange is page 1
+  of each 88SM9705 (one EH round per write, about 60-70 ms measured on the box 2026-12-18): Locate there is the
+  Synology Hardware daemon toggling `hostN/fault` every 2 s.
+- Tests: `test-encoding.c` exhaustive over all 24-bit GPIO_ACTIVE words plus a grid above (exactly 16 accepted, each field
+  checked) and `SDX_DS_OUT_LED`; check-readonly src (guard before the write, two named GPIO_ACTIVE writes, DSM init value,
+  `SDX_DS_OUT_LED` only) and ko (`and $0xfffff000`, `cmp $0xb6d000`, `$0xb6d8d1`, `cmp $0x5` in `sdx_ds_write_func`);
+  new mutants: 7 source, 4 encoding, 1 object. Built for 6.18.64-Unraid on the T540p (gcc 16.2.0, W=1 clean).
+
+## 0.6.0 / 0.6.1 (2026-10-26): DS2415+ orange enable (PCH GPIO 49), deployed and verified
 
 Evidence: `research/2026-10-26-ds-orange-led.md` (DSM's synobios drives Avoton PCH GPIO 49 high before its first disk LED),
 `experiments/2026-10-26-bay-map/RESULT.md` (orange on all 12 DS bays once the pin is high).

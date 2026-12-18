@@ -176,6 +176,41 @@ int main(void)
 				}
 			}
 	}
+	/* ---- 0.7.0: GPIO_ACTIVE words of the green blink, DATA_OUT of the LED state ---- */
+	{
+		unsigned long v, n = 0;
+		unsigned int m, p, cur, g, o;
+
+		EXPECT(sdx_ds_func_sw(0) == SDX_DS_FUNC_DSM, "mask 0 is not DSM's word");
+		EXPECT(sdx_ds_func_sw(0xf) == 0x00B6DB6Du, "mask 15 = 0x%x, expected 0x00B6DB6D", sdx_ds_func_sw(0xf));
+		for (p = 0; p < 8; p++)		/* DSM's word decodes to GPIO0-3 = 1..4, GPIO4-7 = 5 */
+			EXPECT(((SDX_DS_FUNC_DSM >> (3 * p)) & 7) == (p < 4 ? p + 1 : 5), "DSM field %u", p);
+		for (m = 0; m < 16; m++) {
+			unsigned int w = sdx_ds_func_sw(m);
+
+			EXPECT(sdx_ds_func_ok(w), "mask %u word refused", m);
+			for (p = 0; p < 8; p++) {	/* switched fields 5, the rest DSM's, GPIO4-7 never touched */
+				unsigned int want = (p < 4 && (m & (1u << p))) ? 5 : ((SDX_DS_FUNC_DSM >> (3 * p)) & 7);
+
+				EXPECT(((w >> (3 * p)) & 7) == want, "mask %u field %u", m, p);
+			}
+			EXPECT((w >> 24) == 0, "mask %u: high byte set", m);
+		}
+		for (v = 0; v < (1ul << 32); v += v < (1ul << 24) ? 1 : 0x10001)	/* every 24-bit word, a grid above */
+			n += sdx_ds_func_ok((unsigned int)v) ? 1 : 0;
+		EXPECT(n == 16, "GPIO_ACTIVE guard accepts %lu words, expected 16", n);
+		for (cur = 0; cur < (1u << 12); cur += 7)	/* DATA_OUT: bits 0-3 green, 4-7 orange, the rest kept */
+			for (g = 0; g < 32; g++)
+				for (o = 0; o < 32; o++) {
+					unsigned int c = cur | 0xabc00000u, w = SDX_DS_OUT_LED(c, g, o);
+
+					if ((w & ~0xffu) != (c & ~0xffu) || (w & 0xf) != (g & 0xf) || ((w >> 4) & 0xf) != (o & 0xf)) {
+						EXPECT(0, "DS_OUT_LED(0x%x, %u, %u) = 0x%x", c, g, o, w);
+						cur = 1u << 12; g = o = 32;
+					}
+				}
+		EXPECT(SDX_DS_TICK_MS * SDX_DS_SLEEP_TICKS == 2000, "sleep blink half-period is not 2 s");
+	}
 	/* ---- 0.6.0: PCH GPIO 49 (orange enable) ---- */
 	{
 		unsigned long n = 0, a;

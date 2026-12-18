@@ -93,9 +93,24 @@ if [ "$mode" = src ]; then
   printf '%s\n' "$code" | grep -nE 'sdx_ds_reg\(' | grep -vE 'noipa' \
     | grep -vE 'sdx_ds_reg\(c, (SDX_DS_GPIO_(OE|OUT|FUNC)|sdx_ds_addr\[i\]), (true|false), ' && bad "sdx_ds_reg call with an address that is not a named GPIO register"
   printf '%s\n' "$code" | grep -qE '^static const u32 sdx_ds_addr\[3\] = \{ SDX_DS_GPIO_OE, SDX_DS_GPIO_OUT, SDX_DS_GPIO_FUNC \};$' || bad "sdx_ds_addr table changed"
-  printf '%s\n' "$code" | grep -qE '^\s*w = SDX_DS_OUT_NEW\(cur, v\);$' || bad "fault_mask write is not SDX_DS_OUT_NEW (bits 4-7 only)"
+  # 0.7.0: DATA_OUT only via SDX_DS_OUT_LED (bits 0-7), GPIO_ACTIVE after the DSM init only behind sdx_ds_func_ok()
+  af=$(printf '%s\n' "$code" | awk '/^static void sdx_ds_apply_locked\(/,/^}/')
+  [ -n "$af" ] || bad "sdx_ds_apply_locked() not found"
+  printf '%s\n' "$af" | grep -qE '^\s*w = SDX_DS_OUT_LED\(cur, green, orange\);$' || bad "LED DATA_OUT write is not SDX_DS_OUT_LED (bits 0-7 only)"
+  ff=$(printf '%s\n' "$code" | awk '/^static noinline __attribute__\(\(__noipa__\)\) int sdx_ds_write_func\(/,/^}/')
+  [ -n "$ff" ] || bad "sdx_ds_write_func() (noinline noipa) not found"
+  ln_g=$(printf '%s\n' "$ff" | grep -nE '^\s*if \(!sdx_ds_func_ok\(func\)\) \{$' | head -1 | cut -d: -f1)
+  ln_r=$(printf '%s\n' "$ff" | grep -nE '^\s*return -EPERM;$' | head -1 | cut -d: -f1)
+  ln_w=$(printf '%s\n' "$ff" | grep -nE '^\s*sdx_ds_reg\(c, SDX_DS_GPIO_FUNC, true, &func\);$' | head -1 | cut -d: -f1)
+  [ -n "$ln_g" ] && [ -n "$ln_r" ] && [ -n "$ln_w" ] && [ "$ln_g" -lt "$ln_r" ] && [ "$ln_r" -lt "$ln_w" ] || bad "GPIO_ACTIVE write in sdx_ds_write_func not behind sdx_ds_func_ok"
+  printf '%s\n' "$code" | grep -nE 'sdx_ds_write_func\(' | grep -vE 'noipa' | grep -vE 'sdx_ds_write_func\(c, func\)' && bad "sdx_ds_write_func called with another value than func"
+  # GPIO_ACTIVE writes: the DSM init, the checked one above, and restore (sdx_ds_addr[i] = saved): no other
+  fw=$(printf '%s\n' "$code" | grep -cE 'sdx_ds_reg\(c, SDX_DS_GPIO_FUNC, true, ')
+  [ "$fw" = 2 ] || bad "expected exactly two named GPIO_ACTIVE writes (DSM init, sdx_ds_write_func), found $fw"
+  printf '%s\n' "$code" | grep -B1 -E 'sdx_ds_reg\(c, SDX_DS_GPIO_FUNC, true, &w\);' | grep -qE '^\s*w = SDX_DS_FUNC_DSM;$' || bad "DSM init GPIO_ACTIVE value changed"
   for g in '#define SDX_DS_GPIO_OUT\s+0x07071020u' '#define SDX_DS_GPIO_OE\s+0x07071024u' '#define SDX_DS_GPIO_FUNC\s+0x07071058u' \
            '#define SDX_DS_WIN_ADDR\s+0xA8$' '#define SDX_DS_WIN_DATA\s+0xAC$' '#define SDX_DS_FUNC_DSM\s+0x00B6D8D1u' \
+           '#define SDX_DS_FUNC_OUT\s+5u' '#define SDX_DS_GREEN_MASK\s+0x0fu' 'if \(\(v & ~0xfffu\) != \(SDX_DS_FUNC_DSM & ~0xfffu\)\)' \
            'return a == SDX_DS_GPIO_OUT \|\| a == SDX_DS_GPIO_OE \|\| a == SDX_DS_GPIO_FUNC;$' \
            '#define SDX_P1_BUZZER\s+0x20u' '#define SDX_P1_CHANGEABLE\s+0x47u' \
            'if \(val != SDX_R_W1\(d, 0\) && val != SDX_R_W1\(d, 1\)\)' 'if \(\(d \| cur\) & SDX_P1_BUZZER\)' \
@@ -193,6 +208,14 @@ if [ "$mode" = ko ]; then
   [ "$cmps" = '$0x0 $0x38 ' ] || bad "sdx_ds_reg compares against more than the allowlist: $cmps"
   k707=$(printf '%s\n' "$dbody" | grep -oE '0x707[0-9a-f]{4}' | sort -u | tr '\n' ' ')
   [ "$k707" = '0x7071020 ' ] || bad "sdx_ds_reg has other 0x707xxxx constants: $k707"
+  # 0.7.0: the GPIO_ACTIVE write of the green blink keeps its value guard in the object. gcc 16.2:
+  # 'and $0xfffff000' + 'cmp $0xb6d000' (bits 12-31 = DSM's), DSM's word for the field compare, 'cmp $0x5' (DATA_OUT
+  # function), then the call to sdx_ds_reg with GPIO_ACTIVE
+  fbody=$(printf '%s\n' "$dis" | awk '/^[0-9a-f]+ <sdx_ds_write_func>:$/{p=1;next} /^[0-9a-f]+ <.*>:$/{p=0} p')
+  [ -n "$fbody" ] || bad "sdx_ds_write_func not found in the object"
+  for imm in 'and +\$0xfffff000,' 'cmp +\$0xb6d000,' '\$0xb6d8d1,' 'cmp +\$0x5,' '\$0x7071058,' 'call +[0-9a-f]+ <sdx_ds_reg>'; do
+    printf '%s\n' "$fbody" | grep -qE -e "$imm" || bad "GPIO_ACTIVE guard constant ${imm%,} missing in sdx_ds_write_func"
+  done
   # 0.6.0: the only port write (out) is in sdx_pch_write, which keeps its byte guard and pin re-check
   ofn=$(fn_of '	out +%(al|ax|eax),')
   [ "$ofn" = "<sdx_pch_write>:" ] || bad "port write (out) must be in sdx_pch_write only, found in: ${ofn:-nothing}"

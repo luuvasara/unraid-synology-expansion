@@ -1466,6 +1466,9 @@ static void sdx_unit_shutdown(void)
  * register afterwards. At load: read only. leds_enabled=1 writes DSM's three init values (the
  * values found at load are kept), fault_mask changes DATA_OUT bits 4-7 only, leds_enabled=0
  * and unload write the load values back. Not re-applied after resume (Unraid does not suspend).
+ * 0.7.0 (led-unify): green_blink switches a port's green pin from the chip's link/activity to
+ * DATA_OUT and blinks it 2 s on / 2 s off (disk spun down); locate blinks orange 0.25 s / 0.25 s.
+ * One delayed work does both, only while a mask is set; fault_mask is the steady orange under them.
  */
 #define SDX_DS_MAX	4
 static const u32 sdx_ds_addr[3] = { SDX_DS_GPIO_OE, SDX_DS_GPIO_OUT, SDX_DS_GPIO_FUNC };
@@ -1478,6 +1481,10 @@ struct sdx_ds {
 	u32 saved[3];				/* OE, OUT, FUNC at load */
 	bool enabled;				/* DSM init written */
 	bool touched;				/* something written: restore at unload */
+	u8 fault;				/* fault_mask: steady orange, bit p = port p */
+	u8 blink;				/* green_blink: green under DATA_OUT, slow blink */
+	u8 locate;				/* locate: orange fast blink */
+	u32 func_cur;				/* GPIO_ACTIVE last written (DSM's word after enable) */
 	unsigned int ports[4];			/* ata print_id per port_no, 0 = none */
 	struct kobject kobj;
 	bool kobj_added;
@@ -1689,9 +1696,68 @@ static void sdx_ds_restore_locked(struct sdx_ds *c)
 		sdx_pch_put();		/* the last controller off: GPIO 49 back */
 	c->enabled = false;
 	c->touched = false;
+	c->fault = c->blink = c->locate = 0;
 }
 
-enum { DS_OE, DS_OUT, DS_FUNC, DS_ENABLED, DS_FAULT, DS_SAVED, DS_PORTS };
+/* 0.7.0: the blink work. Ticks every SDX_DS_TICK_MS while any enabled controller has a blink or locate bit. */
+static unsigned int sdx_ds_ticks;
+static bool sdx_ds_stopping;
+static void sdx_ds_tick(struct work_struct *work);
+static DECLARE_DELAYED_WORK(sdx_ds_work, sdx_ds_tick);
+
+/* The only GPIO_ACTIVE write besides the DSM init and restore: one of the 16 words sdx_ds_func_ok() accepts.
+ * noipa + out of line: the guard stays in the object (tests/check-readonly.sh). */
+static noinline __attribute__((__noipa__)) int sdx_ds_write_func(struct sdx_ds *c, u32 func)
+{
+	if (!sdx_ds_func_ok(func)) {
+		WARN_ONCE(1, "synology_dx: refused 9215 GPIO_ACTIVE 0x%x\n", func);
+		return -EPERM;
+	}
+	sdx_ds_reg(c, SDX_DS_GPIO_FUNC, true, &func);
+	return 0;
+}
+
+/* caller holds c->mlock and c->enabled: DATA_OUT for the state and the blink phase (green bits only for
+ * blinking ports, orange = fault, locate ports blink instead), then GPIO_ACTIVE if the green mask
+ * changed (sdx_ds_write_func). A port going back to the chip (bit cleared) gets its DATA_OUT bit 0 first. */
+static void sdx_ds_apply_locked(struct sdx_ds *c)
+{
+	unsigned int t = READ_ONCE(sdx_ds_ticks);
+	u32 func = sdx_ds_func_sw(c->blink), cur = 0, w;
+	u8 green = ((t / SDX_DS_SLEEP_TICKS) & 1) ? 0 : c->blink;
+	u8 orange = (c->fault & ~c->locate) | ((t & 1) ? 0 : c->locate);
+
+	sdx_ds_reg(c, SDX_DS_GPIO_OUT, false, &cur);
+	w = SDX_DS_OUT_LED(cur, green, orange);
+	if (w != cur)
+		sdx_ds_reg(c, SDX_DS_GPIO_OUT, true, &w);
+	if (func != c->func_cur && !sdx_ds_write_func(c, func))
+		c->func_cur = func;
+}
+
+static void sdx_ds_tick(struct work_struct *work)
+{
+	bool more = false;
+	int i;
+
+	WRITE_ONCE(sdx_ds_ticks, sdx_ds_ticks + 1);
+	for (i = 0; i < SDX_DS_MAX; i++) {
+		struct sdx_ds *c = sdx_ds_ctl[i];
+
+		if (!c)
+			continue;
+		mutex_lock(&c->mlock);
+		if (c->enabled && (c->blink | c->locate)) {
+			sdx_ds_apply_locked(c);
+			more = true;
+		}
+		mutex_unlock(&c->mlock);
+	}
+	if (more && !READ_ONCE(sdx_ds_stopping))
+		schedule_delayed_work(&sdx_ds_work, msecs_to_jiffies(SDX_DS_TICK_MS));
+}
+
+enum { DS_OE, DS_OUT, DS_FUNC, DS_ENABLED, DS_FAULT, DS_SAVED, DS_PORTS, DS_BLINK, DS_LOCATE };
 
 struct sdx_ds_attr {
 	struct attribute attr;
@@ -1715,9 +1781,15 @@ static ssize_t sdx_ds_show(struct kobject *kobj, struct attribute *attr, char *b
 	case DS_ENABLED:
 		n = sysfs_emit(buf, "%d\n", c->enabled);
 		break;
-	case DS_FAULT:
+	case DS_FAULT:		/* enabled: the steady mask (the live bits blink under locate) */
 		sdx_ds_reg(c, SDX_DS_GPIO_OUT, false, &v);
-		n = sysfs_emit(buf, "%u\n", (v & SDX_DS_FAULT_MASK) >> SDX_DS_FAULT_SHIFT);
+		n = sysfs_emit(buf, "%u\n", c->enabled ? c->fault : (v & SDX_DS_FAULT_MASK) >> SDX_DS_FAULT_SHIFT);
+		break;
+	case DS_BLINK:
+		n = sysfs_emit(buf, "%u\n", c->blink);
+		break;
+	case DS_LOCATE:
+		n = sysfs_emit(buf, "%u\n", c->locate);
 		break;
 	case DS_SAVED:
 		n = sysfs_emit(buf, "gpio_oe 0x%08x\ngpio_out 0x%08x\ngpio_func 0x%08x\n",
@@ -1740,7 +1812,7 @@ static ssize_t sdx_ds_store(struct kobject *kobj, struct attribute *attr, const 
 	struct sdx_ds *c = container_of(kobj, struct sdx_ds, kobj);
 	int f = container_of(attr, struct sdx_ds_attr, attr)->f;
 	unsigned int v;
-	u32 w, cur = 0;
+	u32 w;
 	int rc = 0;
 
 	if (kstrtouint(buf, 0, &v))
@@ -1759,20 +1831,28 @@ static ssize_t sdx_ds_store(struct kobject *kobj, struct attribute *attr, const 
 			w = SDX_DS_FUNC_DSM;
 			sdx_ds_reg(c, SDX_DS_GPIO_FUNC, true, &w);
 			c->enabled = true;
+			c->fault = c->blink = c->locate = 0;
+			c->func_cur = SDX_DS_FUNC_DSM;
 			sdx_pch_get();	/* DSM: GPIO 49 high with the first LED on */
 		} else if (!v && c->touched) {
 			sdx_ds_restore_locked(c);
 		}
-	} else if (f == DS_FAULT) {
+	} else if (f == DS_FAULT || f == DS_BLINK || f == DS_LOCATE) {
 		if (v > 0xf) {
 			rc = -EINVAL;
 		} else if (!c->enabled) {
 			rc = -EPERM;		/* write leds_enabled=1 first */
 		} else {
-			/* DSM syno_mv_9235_disk_led_set: DATA_OUT read-modify-write, bits 4-7 */
-			sdx_ds_reg(c, SDX_DS_GPIO_OUT, false, &cur);
-			w = SDX_DS_OUT_NEW(cur, v);
-			sdx_ds_reg(c, SDX_DS_GPIO_OUT, true, &w);
+			/* DSM syno_mv_9235_disk_led_set: DATA_OUT read-modify-write; 0.7.0 also bits 0-3 and FUNC */
+			if (f == DS_FAULT)
+				c->fault = v;
+			else if (f == DS_BLINK)
+				c->blink = v;
+			else
+				c->locate = v;
+			sdx_ds_apply_locked(c);
+			if ((c->blink | c->locate) && !READ_ONCE(sdx_ds_stopping))
+				schedule_delayed_work(&sdx_ds_work, msecs_to_jiffies(SDX_DS_TICK_MS));
 		}
 	} else {
 		rc = -EIO;
@@ -1805,11 +1885,13 @@ SDX_DS_ATTR(leds_enabled, 0644, DS_ENABLED);
 SDX_DS_ATTR(fault_mask, 0644, DS_FAULT);
 SDX_DS_ATTR(saved, 0444, DS_SAVED);
 SDX_DS_ATTR(ports, 0444, DS_PORTS);
+SDX_DS_ATTR(green_blink, 0644, DS_BLINK);
+SDX_DS_ATTR(locate, 0644, DS_LOCATE);
 
 static struct attribute *sdx_ds_attrs[] = {
 	&sdx_ds_attr_gpio_oe.attr, &sdx_ds_attr_gpio_out.attr, &sdx_ds_attr_gpio_func.attr,
 	&sdx_ds_attr_leds_enabled.attr, &sdx_ds_attr_fault_mask.attr, &sdx_ds_attr_saved.attr,
-	&sdx_ds_attr_ports.attr, NULL,
+	&sdx_ds_attr_ports.attr, &sdx_ds_attr_green_blink.attr, &sdx_ds_attr_locate.attr, NULL,
 };
 ATTRIBUTE_GROUPS(sdx_ds);
 
@@ -1884,13 +1966,16 @@ static void sdx_ds_detach(void)
 		sysfs_remove_group(sdx_ds_root, &sdx_pch_group);	/* drains show */
 		sdx_pch_group_added = false;
 	}
+	for (i = 0; i < SDX_DS_MAX; i++)	/* first every sysfs dir: no store can schedule the work after this */
+		if (sdx_ds_ctl[i] && sdx_ds_ctl[i]->kobj.state_in_sysfs)
+			kobject_del(&sdx_ds_ctl[i]->kobj);	/* drains show/store */
+	WRITE_ONCE(sdx_ds_stopping, true);
+	cancel_delayed_work_sync(&sdx_ds_work);	/* a running tick finishes, none is queued again */
 	for (i = 0; i < SDX_DS_MAX; i++) {
 		struct sdx_ds *c = sdx_ds_ctl[i];
 
 		if (!c)
 			continue;
-		if (c->kobj.state_in_sysfs)
-			kobject_del(&c->kobj);	/* drains show/store */
 		mutex_lock(&c->mlock);
 		if (c->touched) {
 			sdx_ds_restore_locked(c);
@@ -2203,4 +2288,4 @@ module_exit(sdx_exit);
 
 MODULE_DESCRIPTION("Synology DX1215 (88SM9705 PMP) GPIO: fan level and disk LEDs; DS2415+ 88SE9215 bay LEDs + PCH GPIO 49 orange enable (phase 3)");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.6.1");
+MODULE_VERSION("0.7.0");
