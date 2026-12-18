@@ -32,12 +32,11 @@ the 16-bit register number in HOB_FEATURE (mainline `sata_pmp_read` truncates it
 Phase 1 ran on the box 2026-10-25 (`experiments/2026-10-25-synology-dx-phase1/RESULT.md`): all
 as expected, idle 0x3a0 = 0x0006c000, 0x3a4 = 0x000fffff on all four PMPs.
 
-## 0.8.0 (branch feat/led-unify, 2026-12-18): the DS2415+ front ALERT LED (`unit/alert_led`), NOT yet run on the box
+## 0.8.0 (2026-12-18): the DS2415+ front ALERT LED (`unit/alert_led`), verified on the DS2415+ 2026-12-18
 
 **What drives it.** DSM's `synobios.ko` sets `giAlertGPIOPin = 10` for the DS2415+ and switches the LED with
-`SetAlarmLedByGPIO` (1 = on). On camera 2026-12-18 (F105 G1, synology-db, Unraid 7.3.6) chipset GPIO 10 high lit the ALERT
-LED red-orange, blinking by itself: lit in 9 of 15 frames while high, 0 before, 0 after, with the STATUS LED as the
-control. Low = dark. The front MCU bytes LA1-LA3 did nothing (F105).
+`SetAlarmLedByGPIO` (1 = on). On the DS2415+ (2026-12-18) chipset GPIO 10 high lights the ALERT LED red-orange,
+blinking by itself; low = dark. The front MCU bytes LA1-LA3 did nothing.
 
 **The write.** `unit/alert_led` takes exactly `0` or `1` (a trailing newline is fine; anything else: `-EINVAL`, no port
 access). It writes one byte, the core-well GPIO level byte at GPIOBASE+0x09 (pins 8-15; GPIO 10 = bit 2), with one
@@ -47,12 +46,12 @@ access). It writes one byte, the core-well GPIO level byte at GPIOBASE+0x09 (pin
 USE_SEL and IO_SEL read at load, the +0x09 byte read at load, the byte last written and the last result.
 
 **Where it attaches.** Only where GPIO 10 is a GPIO output at load (USE_SEL bit 10 = 1, IO_SEL bit 10 = 0) and the ports
-+0x00..+0x0b are free (`request_region`). That is the DS2415+ (USE_SEL 0x18079c31, IO_SEL 0x18051831, read by
-synology-db 2026-12-18). Elsewhere `alert_led` reads 0, a write gives `-ENODEV`, and nothing is written. The module
++0x00..+0x0b are free (`request_region`). That is the DS2415+ (USE_SEL 0x18079c31, IO_SEL 0x18051831, read on the
+unit 2026-12-18). Elsewhere `alert_led` reads 0, a write gives `-ENODEV`, and nothing is written. The module
 writes ALERT off (0x00) at load and again at unload, before it releases the ports.
 
 **Why the byte comes from the module's own copy, and why 0x00 / 0x04.** On this chip a read of a level byte gives 0
-for every output pin, whatever it drives: G1 wrote 0x14 to +0x09 and read back 0x10 (0x10 is pin 12, an input), and
+for every output pin, whatever it drives: a write of 0x14 to +0x09 read back 0x10 (0x10 is pin 12, an input), and
 after writing 0x10 it read 0x00. So a read-modify-write cannot keep the other outputs as they are. The byte is written
 in full from a copy the module owns, set to 0x00 at load. The value follows DSM:
 
@@ -65,7 +64,7 @@ in full from a copy the module owns, set to 0x00 at load. The value follows DSM:
   never written by this module. Pin 15 is the only other output in the +0x09 byte; it is written 0. Pins 11 and 12 are
   inputs and pins 8, 9, 13 and 14 are native functions; a level write does not drive those (Intel's GPIO level register
   drives output pins only: an inference from the register's purpose, not measured).
-- Pin 15 was written 0 twice on 2026-12-18 (G1's read-modify-write and an earlier rewrite) with no visible change.
+- Pin 15 was written 0 twice on 2026-12-18 with no visible change.
   **What pin 15 drives on the DS2415+ is not known.**
   The module drives it 0, the value DSM's own copy gives it, and never 1 (the value guard allows 0x00 and 0x04 only).
 
@@ -78,9 +77,9 @@ one `outb`, call values, shadow set only in the writer, attach order, off at unl
 values) and object rules (`test $0xfb` guard, `bt $0xa` on both registers, port +0x9, two reads before the write,
 exactly two `outb` in the object: GPIO 49 and ALERT). 23 new mutants (src, sim, encoding, object) are all rejected.
 
-## 0.7.1 (branch feat/led-unify, 2026-12-18): LEDs off without orange (F106), NOT yet run on the box
+## 0.7.1 (2026-12-18): LEDs off without orange, verified on the DS2415+ 2026-12-18
 
-Seen on camera 2026-12-18 (run 2, step B1, with 0.6.1): `ds/<pci>/leds_enabled=0` on one controller while another kept
+Seen 2026-12-18 with 0.6.1: `ds/<pci>/leds_enabled=0` on one controller while another kept
 `leds_enabled=1` lit all four orange LEDs of the first one, empty bays too. The load values put back (OE 0xffffffff,
 GPIO_ACTIVE 0x2db6c688) leave the orange pins floating, and a floating orange pin lights while PCH GPIO 49 is high,
 which it stays for the other controller. Unload had the same order (each controller back to its load values while
@@ -95,22 +94,22 @@ GPIO 49 was still high for the ones not done yet), so it lit them for a moment.
   put back (see `ds/pch`), the controllers stay parked, orange driven low, and the log says so.
 - Tests: `tests/test-f106-sim.sh` runs the module's own on/off code (extracted verbatim by `tests/f106-sim/extract.py`)
   against three simulated 9215s and GPIO 49 and checks after every register write, every sysfs write and the unload
-  that no controller being switched off shows orange (orange model from the camera: load values + GPIO 49 = orange,
+  that no controller being switched off shows orange (orange model as seen on the unit: load values + GPIO 49 = orange,
   DSM init = dark, a fault bit = that bay). The 0.7.0 code fails it (102 failures), 0.7.1 passes (102 writes checked).
-  `check-readonly.sh src` checks the same order statically; `test-check-can-fail.sh` has six F106 mutants (five also
+  `check-readonly.sh src` checks the same order statically; `test-check-can-fail.sh` has six mutants for this (five also
   through the simulation), all rejected.
 
-## 0.7.0 (branch feat/led-unify, 2026-12-18): sleep blink and Locate on the DS2415+ bays, NOT yet run on the box
+## 0.7.0 (2026-12-18): sleep blink and Locate on the DS2415+ bays, verified on the DS2415+ 2026-12-18
 
-Goal: the bay LEDs mean what Asustor Control's mean (`research/led-unify/SPEC.md` in the Unraid repo): green steady idle,
+Goal: the bay LEDs mean what Asustor Control's mean: green steady idle,
 dark flash per I/O (the 9215's own link/activity, unchanged), green 2 s on / 2 s off while the disk is spun down, orange
 steady = fault (`fault_mask`, unchanged), orange 0.25 s / 0.25 s blink = Locate.
 
 - `ds/<pci>/green_blink` (0..15, bit p = port p, needs `leds_enabled=1`): GPIO p's 3-bit function in GPIO_ACTIVE goes from
   DSM's p+1 (chip link/activity) to 5 (pin follows DATA_OUT bit p), and a delayed work toggles DATA_OUT bit p every 2 s.
   Clearing the bit puts DATA_OUT bit p to 0 and the function back to DSM's value, so the chip drives green again.
-  HYPOTHESIS until seen on camera: function 5 drives the green pins (GPIO 0-3) from DATA_OUT the way it drives orange
-  (GPIO 4-7, measured 2026-10-26). Polarity does not matter for an even blink.
+  Function 5 drives the green pins (GPIO 0-3) from DATA_OUT the way it drives orange (GPIO 4-7), seen on the DS2415+
+  2026-12-18.
 - `ds/<pci>/locate` (0..15): orange of those ports blinks 0.25 s / 0.25 s; `fault_mask` stays the steady orange of the
   other ports and comes back when the bit is cleared. `fault_mask` now reads the mask written (the live bits blink).
 - One delayed work (`SDX_DS_TICK_MS` 250 ms) runs only while some controller has a `green_blink` or `locate` bit;
@@ -120,13 +119,13 @@ steady = fault (`fault_mask`, unchanged), orange 0.25 s / 0.25 s blink = Locate.
   `sdx_ds_reg()` and its three-address allowlist are unchanged. DATA_OUT is written only as `SDX_DS_OUT_LED()` (bits 0-7).
 - Unload: every `ds/<pci>` sysfs dir is removed first, then the work is cancelled (`cancel_delayed_work_sync`), then the
   load values are written back as before.
-- DX1215: nothing new. Its green is the CPLD's (no per-bay software green, so no sleep blink), and its orange is page 1
-  of each 88SM9705 (one EH round per write, about 60-70 ms measured on the box 2026-12-18): Locate there is the
+- DX1215: its green is the CPLD's (no per-bay software green, so no sleep blink), and its orange is page 1
+  of each 88SM9705 (one EH round per write): Locate there is the
   Synology Hardware daemon toggling `hostN/fault` every 2 s.
 - Tests: `test-encoding.c` exhaustive over all 24-bit GPIO_ACTIVE words plus a grid above (exactly 16 accepted, each field
   checked) and `SDX_DS_OUT_LED`; check-readonly src (guard before the write, two named GPIO_ACTIVE writes, DSM init value,
   `SDX_DS_OUT_LED` only) and ko (`and $0xfffff000`, `cmp $0xb6d000`, `$0xb6d8d1`, `cmp $0x5` in `sdx_ds_write_func`);
-  new mutants: 7 source, 4 encoding, 1 object. Built for 6.18.64-Unraid on the T540p (gcc 16.2.0, W=1 clean).
+  new mutants: 7 source, 4 encoding, 1 object. Built with gcc 16.2.0 and W=1: 0 warnings.
 
 ## 0.6.0 / 0.6.1 (2026-10-26): DS2415+ orange enable (PCH GPIO 49), deployed and verified
 

@@ -46,6 +46,8 @@ at https://releases.unraid.net/json.
 - bay LEDs: green presence/activity on both units, on by default (settings `DS_LEDS` /
   `DX_LEDS` on the page); the orange fault LEDs are driven from disk health by the Synology
   Hardware plugin;
+- on the DS2415+ also a blink for a spun-down disk and Locate per bay, and the front ALERT LED
+  (`unit/alert_led`), all driven by the Synology Hardware plugin;
 - a page under Utilities, with a Status tab that says in plain words whether the driver works
   and what was checked, and an About tab with the version and the latest changes.
 
