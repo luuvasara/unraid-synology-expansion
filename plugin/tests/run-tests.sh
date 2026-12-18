@@ -77,8 +77,10 @@ calls() { cat "$W/$1.calls" 2>/dev/null; }
 expect_no_insmod() { [ -z "$(calls insmod)" ] && [ "$RC" = 0 ] && grep -q "$2" "$W/notify.calls" 2>/dev/null && ok "$1" || bad "$1 (rc=$RC insmod='$(calls insmod)' notify='$(calls notify)')"; }
 
 suite() {
-  local SRCV
+  local SRCV VER
   SRCV=$(modinfo -F srcversion "$OUTKO/synology_dx.ko")
+  VER=$(modinfo -F version "$OUTKO/synology_dx.ko")   # the version of the build under test, not a fixed string
+  [ -n "$VER" ] || bad "modinfo gives no version for $OUTKO/synology_dx.ko"
   # 1 happy path
   fixture; run load
   [ "$(calls insmod)" = "$W/kmod/$KV/synology_dx.ko hosts=18,19,20,21 exec_internal=0x$ADDR ds_leds=1" ] && [ "$RC" = 0 ] && [ -z "$(calls notify)" ] \
@@ -86,7 +88,7 @@ suite() {
     || bad "happy path: insmod='$(calls insmod)' rc=$RC notify='$(calls notify)' status='$(cat "$W/run/status" 2>/dev/null)'"
   # 1b what the page shows: the checks file
   C=$W/run/checks
-  for want in "build	ok	kmod/$KV/synology_dx.ko (version 0.6.1)" "vermagic	ok	$KV SMP preempt mod_unload " "hosts	ok	18,19,20,21" "kallsyms	ok	0x$ADDR" "insmod	ok	loaded, master host18" "result	loaded	"; do
+  for want in "build	ok	kmod/$KV/synology_dx.ko (version $VER)" "vermagic	ok	$KV SMP preempt mod_unload " "hosts	ok	18,19,20,21" "kallsyms	ok	0x$ADDR" "insmod	ok	loaded, master host18" "result	loaded	"; do
     grep -qF "$want" "$C" 2>/dev/null || { bad "checks file lacks '$want'"; break; }
   done
   grep -q '^sha256	ok	' "$C" && ok "checks file records every verified step" || bad "checks: no sha256 line"
@@ -224,9 +226,9 @@ suite() {
     && ok "loaded on host 18, port multipliers now on 18-21 -> said with what to do, no rmmod, no insmod" || bad "more hosts than at load: result='$(res)' status='$(cat "$W/run/status" 2>/dev/null)' rmmod='$(calls rmmod)' insmod='$(calls insmod)'"
   # 26 controls: the same hosts as at load, and fewer than at load (the unit went to standby): no remark
   same 18,19,20,21; run load
-  [ "$(res)" = "synology_dx 0.6.1 already loaded" ] && ok "loaded on the hosts that are there now -> plain 'already loaded'" || bad "same hosts: result='$(res)'"
+  [ "$(res)" = "synology_dx $VER already loaded" ] && ok "loaded on the hosts that are there now -> plain 'already loaded'" || bad "same hosts: result='$(res)'"
   same 18,19,20,21; rm -rf "$W"/sys/class/ata_link/link{20,21,22}.*; run load
-  [ "$(res)" = "synology_dx 0.6.1 already loaded" ] && ok "fewer port multipliers now than at load -> plain 'already loaded'" || bad "fewer hosts: result='$(res)'"
+  [ "$(res)" = "synology_dx $VER already loaded" ] && ok "fewer port multipliers now than at load -> plain 'already loaded'" || bad "fewer hosts: result='$(res)'"
 }
 # the plugin file starts the loader detached (setsid, background, no terminal), so nothing the loader waits for holds up the boot
 grep -qxF 'setsid /usr/local/emhttp/plugins/&name;/scripts/sdx-load load &lt;/dev/null &gt;/dev/null 2&gt;&amp;1 &amp;' "$ROOT/synology-expansion.plg" \
