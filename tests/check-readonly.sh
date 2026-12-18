@@ -88,7 +88,7 @@ if [ "$mode" = src ]; then
            'writel\(\*val, c->mmio \+ SDX_DS_WIN_DATA\);' 'writel\(idx, c->mmio \+ SDX_DS_WIN_ADDR\);'; do
     printf '%s\n' "$df" | grep -qE "^\s*$g" || bad "9215 window line missing: $g"
   done
-  nods=$(printf '%s\n' "$code" | awk '/^static noinline __attribute__\(\(__noipa__\)\) int sdx_(ds_reg|pch_write)\(/{s=1} !s{print} s&&/^}/{s=0}')
+  nods=$(printf '%s\n' "$code" | awk '/^static noinline __attribute__\(\(__noipa__\)\) int sdx_(ds_reg|pch_write|alert_write)\(/{s=1} !s{print} s&&/^}/{s=0}')
   printf '%s\n' "$nods" | grep -nE '\b(readl|writel|readw|readb|ioread(8|16|32)|pci_iomap|pcim_iomap|ioremap|pci_write_config_[a-z]+)\b' && bad "MMIO/config access outside sdx_ds_reg"
   printf '%s\n' "$code" | grep -nE 'sdx_ds_reg\(' | grep -vE 'noipa' \
     | grep -vE 'sdx_ds_reg\(c, (SDX_DS_GPIO_(OE|OUT|FUNC)|sdx_ds_addr\[i\]), (true|false), ' && bad "sdx_ds_reg call with an address that is not a named GPIO register"
@@ -174,6 +174,42 @@ if [ "$mode" = src ]; then
            'return \(cfg & 1u\) && base >= 0x400u && base <= 0xff00u;$'; do
     printf '%s\n' "$hdr" | grep -qE "^\s*$g" || bad "header PCH line missing: $g"
   done
+  # 0.8.0 (F105): DS2415+ ALERT = core-well GPIO 10. One checked byte write at +0x09, only 0x00 or 0x04, from the shadow
+  af=$(printf '%s\n' "$code" | awk '/^static noinline __attribute__\(\(__noipa__\)\) int sdx_alert_write\(/,/^}/')
+  [ -n "$af" ] || bad "sdx_alert_write() (noinline noipa) not found"
+  ln_g=$(printf '%s\n' "$af" | grep -nE '^\s*if \(!sdx_alert\.region \|\| !sdx_alert_b1_ok\(v\)\) \{$' | head -1 | cut -d: -f1)
+  ln_r=$(printf '%s\n' "$af" | grep -nE '^\s*return -EPERM;$' | head -1 | cut -d: -f1)
+  ln_p=$(printf '%s\n' "$af" | grep -nE '^\s*if \(!sdx_alert_pin_ok\(use, io\)\) \{$' | head -1 | cut -d: -f1)
+  ln_o=$(printf '%s\n' "$af" | grep -nE '^\s*outb\(v, sdx_pch\.base \+ SDX_PCH_LVL_B1\);$' | head -1 | cut -d: -f1)
+  [ -n "$ln_g" ] && [ -n "$ln_r" ] && [ -n "$ln_p" ] && [ -n "$ln_o" ] && [ "$ln_g" -lt "$ln_r" ] && [ "$ln_r" -lt "$ln_p" ] && [ "$ln_p" -lt "$ln_o" ] \
+    || bad "ALERT write: guard, pin re-check and the one outb not in that order"
+  [ "$(printf '%s\n' "$af" | cnt '\bout[bwl]\(')" = 1 ] || bad "sdx_alert_write: expected exactly one outb"
+  printf '%s\n' "$af" | grep -qE '^\s*use = inl\(sdx_pch\.base \+ SDX_PCH_USE_SEL\);$' || bad "ALERT write does not re-read USE_SEL"
+  printf '%s\n' "$af" | grep -qE '^\s*io = inl\(sdx_pch\.base \+ SDX_PCH_IO_SEL\);$' || bad "ALERT write does not re-read IO_SEL"
+  printf '%s\n' "$code" | grep -nE 'sdx_alert_write\(' | grep -vE 'noipa' \
+    | grep -vE 'sdx_alert_write\((SDX_ALERT_B1_OFF|v \? SDX_ALERT_B1_ON : SDX_ALERT_B1_OFF)\)' && bad "sdx_alert_write call with a value that is not a shadow constant"
+  printf '%s\n' "$code" | grep -nE 'sdx_alert\.cur_b1 = [^=]' | grep -vE '^\s*[0-9]+:\s*sdx_alert\.cur_b1 = v;$' && bad "ALERT shadow set outside sdx_alert_write"
+  [ "$(printf '%s\n' "$code" | cnt 'sdx_alert\.region = true;')" = 1 ] || bad "ALERT region set in more than one place"
+  atf=$(printf '%s\n' "$code" | awk '/^static void sdx_alert_attach_locked\(/,/^}/')
+  l_q=$(printf '%s\n' "$atf" | grep -nE 'if \(!request_region\(base \+ SDX_PCH_USE_SEL, SDX_ALERT_REGION, "synology_dx"\)\) \{' | head -1 | cut -d: -f1)
+  l_k=$(printf '%s\n' "$atf" | grep -nE '^\s*if \(!sdx_alert_pin_ok\(sdx_alert\.use_sel, sdx_alert\.io_sel\)\) \{$' | head -1 | cut -d: -f1)
+  l_t=$(printf '%s\n' "$atf" | grep -nE '^\s*sdx_alert\.region = true;$' | head -1 | cut -d: -f1)
+  l_0=$(printf '%s\n' "$atf" | grep -nE '^\s*sdx_alert\.err = sdx_alert_write\(SDX_ALERT_B1_OFF\);$' | head -1 | cut -d: -f1)
+  [ -n "$l_q" ] && [ -n "$l_k" ] && [ -n "$l_t" ] && [ -n "$l_0" ] && [ "$l_q" -lt "$l_k" ] && [ "$l_k" -lt "$l_t" ] && [ "$l_t" -lt "$l_0" ] \
+    || bad "ALERT attach: request_region, pin check, region, ALERT off at load not in that order"
+  printf '%s\n' "$code" | awk '/^static void sdx_pch_detach\(/,/^}/' | grep -qE '^\s*sdx_alert\.err = sdx_alert_write\(SDX_ALERT_B1_OFF\);$' || bad "ALERT not written off at unload"
+  printf '%s\n' "$code" | awk '/^static ssize_t sdx_alert_store\(/,/^}/' | grep -qE '^\s*if \(kstrtouint\(buf, 10, &v\) \|\| v > 1\)$' || bad "alert_led accepts more than 0/1"
+  stf=$(printf '%s\n' "$code" | awk '/^static ssize_t sdx_alert_store\(/,/^}/')
+  l_l=$(printf '%s\n' "$stf" | grep -nE '^\s*mutex_lock\(&sdx_pch_lock\);$' | head -1 | cut -d: -f1)
+  l_w=$(printf '%s\n' "$stf" | grep -nE 'sdx_alert_write\(' | head -1 | cut -d: -f1)
+  l_u=$(printf '%s\n' "$stf" | grep -nE '^\s*mutex_unlock\(&sdx_pch_lock\);$' | tail -1 | cut -d: -f1)
+  [ -n "$l_l" ] && [ -n "$l_w" ] && [ -n "$l_u" ] && [ "$l_l" -lt "$l_w" ] && [ "$l_w" -lt "$l_u" ] || bad "alert_led write not under sdx_pch_lock"
+  for g in '#define SDX_PCH_USE_SEL\s+0x00$' '#define SDX_PCH_IO_SEL\s+0x04$' '#define SDX_PCH_LVL_B1\s+0x09\s' \
+           '#define SDX_ALERT_REGION\s+0x0c\s' '#define SDX_ALERT_GPIO10\s+\(1u << 10\)$' '#define SDX_ALERT_B1_OFF\s+0x00u$' \
+           '#define SDX_ALERT_B1_ON\s+0x04u\s' 'return \(use_sel & SDX_ALERT_GPIO10\) && !\(io_sel & SDX_ALERT_GPIO10\);$' \
+           'return v == SDX_ALERT_B1_OFF \|\| v == SDX_ALERT_B1_ON;$'; do
+    printf '%s\n' "$hdr" | grep -qE "^\s*$g" || bad "header ALERT line missing: $g"
+  done
   # STOP: only from the stop test, bounded, with the revert scheduled before the write
   [ "$(printf '%s\n' "$code" | cnt 'sdx_cycle\(m, SDX_FAN_STOP\)')" = 1 ] || bad "STOP written from more than one place"
   [ "$(printf '%s\n' "$code" | cnt 'stop_armed = true')" = 1 ] || bad "stop_armed set in more than one place"
@@ -244,9 +280,10 @@ if [ "$mode" = ko ]; then
   for imm in 'and +\$0xfffff000,' 'cmp +\$0xb6d000,' '\$0xb6d8d1,' 'cmp +\$0x5,' '\$0x7071058,' 'call +[0-9a-f]+ <sdx_ds_reg>'; do
     printf '%s\n' "$fbody" | grep -qE -e "$imm" || bad "GPIO_ACTIVE guard constant ${imm%,} missing in sdx_ds_write_func"
   done
-  # 0.6.0: the only port write (out) is in sdx_pch_write, which keeps its byte guard and pin re-check
-  ofn=$(fn_of '	out +%(al|ax|eax),')
-  [ "$ofn" = "<sdx_pch_write>:" ] || bad "port write (out) must be in sdx_pch_write only, found in: ${ofn:-nothing}"
+  # 0.6.0: port writes (out) only in sdx_pch_write (GPIO 49) and, 0.8.0, sdx_alert_write (ALERT GPIO 10), once each
+  ofn=$(fn_of '	out +%(al|ax|eax),' | tr '\n' ' ')
+  [ "$ofn" = "<sdx_alert_write>: <sdx_pch_write>: " ] || bad "port writes (out) must be in sdx_pch_write and sdx_alert_write only, found in: ${ofn:-nothing}"
+  [ "$(printf '%s\n' "$dis" | grep -cE '	out +%al,')" = 2 ] || bad "expected exactly two port writes (outb) in the object"
   printf '%s\n' "$dis" | grep -qE '	out +%(ax|eax),' && bad "16/32-bit port write in the object"
   pbody=$(printf '%s\n' "$dis" | awk '/^[0-9a-f]+ <sdx_pch_write>:$/{p=1;next} /^[0-9a-f]+ <.*>:$/{p=0} p')
   # gcc 16.2: (v ^ load) & ~2 -> 'test $0xfd,%al'; pin check -> 'bt $0x11' on USE_SEL2 and IO_SEL2; port +0x8a
@@ -255,6 +292,16 @@ if [ "$mode" = ko ]; then
   done
   [ "$(printf '%s\n' "$pbody" | grep -cE 'bt +\$0x11,')" = 2 ] || bad "sdx_pch_write: GPIO 49 (bit 17) not checked in both USE_SEL2 and IO_SEL2"
   [ "$(printf '%s\n' "$pbody" | grep -cE '	in +\(%dx\)')" = 2 ] || bad "sdx_pch_write: expected two port reads (USE_SEL2, IO_SEL2) before the write"
+  # 0.8.0: gcc 16.2: v in {0, 4} -> 'test $0xfb,%dil'; pin check -> 'bt $0xa' on USE_SEL and IO_SEL (+0x4); port +0x9
+  abody=$(printf '%s\n' "$dis" | awk '/^[0-9a-f]+ <sdx_alert_write>:$/{p=1;next} /^[0-9a-f]+ <.*>:$/{p=0} p')
+  for imm in 'test +\$0xfb,%dil' 'lea +0x9\(%r' 'lea +0x4\(%r'; do
+    printf '%s\n' "$abody" | grep -qE -e "$imm" || bad "ALERT guard/port constant ${imm} missing in sdx_alert_write"
+  done
+  [ "$(printf '%s\n' "$abody" | grep -cE 'bt +\$0xa,')" = 2 ] || bad "sdx_alert_write: GPIO 10 not checked in both USE_SEL and IO_SEL"
+  [ "$(printf '%s\n' "$abody" | grep -cE '	in +\(%dx\)')" = 2 ] || bad "sdx_alert_write: expected two port reads (USE_SEL, IO_SEL) before the write"
+  ln_in=$(printf '%s\n' "$abody" | grep -nE '	in +\(%dx\)' | tail -1 | cut -d: -f1)
+  ln_out=$(printf '%s\n' "$abody" | grep -nE '	out +%al,' | head -1 | cut -d: -f1)
+  [ -n "$ln_in" ] && [ -n "$ln_out" ] && [ "$ln_in" -lt "$ln_out" ] || bad "sdx_alert_write: the port write is not after the two reads"
   [ $fail = 0 ] && echo "check-readonly: ko OK ($ko): 0xe8 only in sdx_pmp_write_checked ($(printf '%s\n' "$body" | wc -l) insns, guard constants present); 0xe4 in $rfn"
   exit $fail
 fi

@@ -159,6 +159,28 @@ sim_mut f106_store_no_park synology_dx.c 's/^\t\t\tsdx_ds_park_locked\(c\);$//'
 sim_mut f106_detach_no_unpark synology_dx.c 's/^\tsdx_ds_unpark_all\(\);(\t+\/\* \.\.\. before)/\t;$1/'
 sim_mut f106_load_in_park  synology_dx.c 's/^(\tc->enabled = false;)$/$1\n\tfor (int k = 2; k >= 0; k--)\n\t\tsdx_ds_reg(c, sdx_ds_addr[k], true, \&c->saved[k]);/'
 src_mut f106_unlocked      synology_dx.c 'BEGIN { undef $/ } s/(static void sdx_ds_unpark_locked\(struct sdx_ds \*c\)\n\{\n\tint i;\n\n)\tmutex_lock\(&sdx_pch_lock\);\n/$1/'
+# 0.8.0 (F105): the DS2415+ ALERT (core-well GPIO 10). asim_mut: rejected by check-readonly src AND by tests/test-alert-sim.sh
+asim_mut() {
+  mk "$@" || return
+  if "$HERE/check-readonly.sh" src "$W/$1" >/dev/null; then echo "FAIL: src mutant $1 accepted"; rc=1;
+  else echo "ok: src mutant $1 rejected"; rejected=$((rejected + 1)); fi
+  "$HERE/test-alert-sim.sh" "$W/$1" > "$W/$1/asim.log" 2>&1; s=$?
+  made=$((made + 1))
+  if [ "$s" = 1 ]; then echo "ok: alert sim mutant $1 rejected ($(grep -cE '^FAIL' "$W/$1/asim.log") FAIL lines)"; rejected=$((rejected + 1))
+  else echo "FAIL: alert sim mutant $1: rc $s (want 1)"; sed 's/^/  /' "$W/$1/asim.log" | tail -5; rc=1; fi
+}
+"$HERE/test-alert-sim.sh" "$SRC" > "$W/_asim.log" 2>&1 || { echo "FAIL: the ALERT simulation rejects the clean source"; tail -5 "$W/_asim.log"; rc=1; }
+src_mut  al_guard_off      synology_dx.c 's/if \(!sdx_alert\.region \|\| !sdx_alert_b1_ok\(v\)\) \{/if (!sdx_alert.region) {/'
+asim_mut al_pin_skip       synology_dx.c 's/if \(!sdx_alert_pin_ok\(use, io\)\) \{/if (0) {/'
+asim_mut al_attach_no_off  synology_dx.c 's/^\tsdx_alert\.err = sdx_alert_write\(SDX_ALERT_B1_OFF\);$/\tsdx_alert.err = 0;/'
+asim_mut al_detach_no_off  synology_dx.c 's/^\t\tsdx_alert\.err = sdx_alert_write\(SDX_ALERT_B1_OFF\);$/\t\tsdx_alert.err = 0;/'
+asim_mut al_store_any      synology_dx.c 's/if \(kstrtouint\(buf, 10, &v\) \|\| v > 1\)$/if (kstrtouint(buf, 10, \&v))/'
+asim_mut al_attach_input   synology_dx.c 's/if \(!sdx_alert_pin_ok\(sdx_alert\.use_sel, sdx_alert\.io_sel\)\) \{/if (0) {/'
+asim_mut al_unlocked       synology_dx.c 'BEGIN { undef $/ } s/(return -EINVAL;\t\t\/\* exactly 0 or 1 \*\/\n)\tmutex_lock\(&sdx_pch_lock\);\n/$1/'
+asim_mut h_al_pin15        sdx_gpio.h    's/#define SDX_ALERT_B1_ON(\s+)0x04u/#define SDX_ALERT_B1_ON${1}0x84u/'
+asim_mut h_al_port         sdx_gpio.h    's/#define SDX_PCH_LVL_B1(\s+)0x09/#define SDX_PCH_LVL_B1${1}0x0a/'
+src_mut  al_shadow_read    synology_dx.c 's/sdx_alert_write\(v \? SDX_ALERT_B1_ON : SDX_ALERT_B1_OFF\)/sdx_alert_write(inb(sdx_pch.base + SDX_PCH_LVL_B1) | (v ? SDX_ALERT_B1_ON : SDX_ALERT_B1_OFF))/'
+src_mut  al_outb_extra     synology_dx.c 's/^(\tsdx_alert\.region = true;)$/$1\n\toutb(0, sdx_pch.base + SDX_PCH_LVL_B1 + 1);/'
 enc_mut enc_no_wctl    's/#define SDX_R_SEL\(p, rctl_low\)\t\(SDX_R_WCTL \| /#define SDX_R_SEL(p, rctl_low)\t(/'
 enc_mut enc_rctl_swap  's/\(\(rctl_low\) \? 0u : SDX_R_RCTL\)/((rctl_low) ? SDX_R_RCTL : 0u)/'
 enc_mut enc_page_shift 's/\(\(\(p\) & 3u\) << 17\)/(((p) \& 3u) << 16)/'
@@ -172,6 +194,10 @@ enc_mut enc_pch_bit     's/#define SDX_PCH_B2_BIT(\s+)0x02u/#define SDX_PCH_B2_B
 enc_mut enc_pch_pin     's/ && !\(io_sel2 & SDX_PCH_GPIO49\);/;/'
 enc_mut enc_pch_base    's/base >= 0x400u/base >= 0x80u/'
 enc_mut enc_pch_gpio48  's/#define SDX_PCH_GPIO49(\s+)\(1u << 17\)/#define SDX_PCH_GPIO49${1}(1u << 16)/'
+enc_mut enc_al_any      's/return v == SDX_ALERT_B1_OFF \|\| v == SDX_ALERT_B1_ON;/return v <= SDX_ALERT_B1_ON;/'
+enc_mut enc_al_pin15    's/#define SDX_ALERT_B1_ON(\s+)0x04u/#define SDX_ALERT_B1_ON${1}0x84u/'
+enc_mut enc_al_pin_in   's/ && !\(io_sel & SDX_ALERT_GPIO10\);/;/'
+enc_mut enc_al_port     's/#define SDX_PCH_LVL_B1(\s+)0x09/#define SDX_PCH_LVL_B1${1}0x0a/'
 enc_mut enc_allow_data 's/#define SDX_R_ALLOWED\t\t\(SDX_R_WCTL \| /#define SDX_R_ALLOWED\t\t(0x1fu | SDX_R_WCTL | /'
 
 if [ "${1:-}" = --ko ]; then

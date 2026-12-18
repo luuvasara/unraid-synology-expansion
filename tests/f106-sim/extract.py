@@ -47,6 +47,13 @@ out.extend(lines[start:end + 1])
 line(r"^static DEFINE_MUTEX\(sdx_pch_lock\);")
 out.append("static noinline __attribute__((__noipa__)) int sdx_pch_write(u8 v);")
 out.append("static noinline __attribute__((__noipa__)) int sdx_ds_reg(struct sdx_ds *c, u32 addr, bool write, u32 *val);")
+# 0.8.0: sdx_pch_detach also switches the ALERT off; that path is simulated by tests/test-alert-sim.sh. Here the state
+# struct is taken verbatim (region stays false, so the stub is never called) and the writer is a stub.
+aend = [i for i, l in enumerate(lines) if l.startswith("} sdx_alert = ")]
+if aend:
+    astart = max(i for i in range(aend[0]) if lines[i] == "static struct {")
+    out.extend(lines[astart:aend[0] + 1])
+    out.append("static int sdx_alert_write(u8 v) { (void)v; return -EPERM; }")
 for f in ("sdx_pch_get", "sdx_pch_put", "sdx_pch_detach"):
     func(f)
 line(r"^static bool sdx_pch_group_added;")

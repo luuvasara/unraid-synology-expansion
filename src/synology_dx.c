@@ -1333,13 +1333,19 @@ static struct sdx_uattr sdx_uattr_fan_stop_test_s = {
 static struct sdx_uattr sdx_uattr_dx_leds_enabled = {
 	.ka = __ATTR(dx_leds_enabled, 0644, sdx_unit_show, sdx_unit_store_dx_leds), .f = U_DX_LEDS };
 
+/* 0.8.0: the DS2415+ front ALERT LED (sdx_alert_*, next to the GPIO 49 code) */
+static ssize_t sdx_alert_show(struct kobject *kobj, struct kobj_attribute *ka, char *buf);
+static ssize_t sdx_alert_store(struct kobject *kobj, struct kobj_attribute *ka, const char *buf, size_t len);
+static struct sdx_uattr sdx_uattr_alert_led = {
+	.ka = __ATTR(alert_led, 0644, sdx_alert_show, sdx_alert_store) };
+
 static struct attribute *sdx_unit_attrs[] = {
 	&sdx_uattr_summary.ka.attr, &sdx_uattr_master_host.ka.attr, &sdx_uattr_unique.ka.attr,
 	&sdx_uattr_model.ka.attr, &sdx_uattr_fan_code.ka.attr, &sdx_uattr_fan_level.ka.attr,
 	&sdx_uattr_fan_fail.ka.attr, &sdx_uattr_fan1_fail.ka.attr, &sdx_uattr_fan2_fail.ka.attr,
 	&sdx_uattr_power_on.ka.attr, &sdx_uattr_psu1.ka.attr,
 	&sdx_uattr_psu2.ka.attr, &sdx_uattr_switch_mode.ka.attr, &sdx_uattr_last_error.ka.attr,
-	&sdx_uattr_fan_stop_test_s.ka.attr, &sdx_uattr_dx_leds_enabled.ka.attr, NULL,
+	&sdx_uattr_fan_stop_test_s.ka.attr, &sdx_uattr_dx_leds_enabled.ka.attr, &sdx_uattr_alert_led.ka.attr, NULL,
 };
 static const struct attribute_group sdx_unit_group = { .attrs = sdx_unit_attrs };
 
@@ -1542,6 +1548,65 @@ static noinline __attribute__((__noipa__)) int sdx_pch_write(u8 v)
 	return 0;
 }
 
+/*
+ * 0.8.0 (F105): the DS2415+ front ALERT LED is Avoton core-well GPIO 10 (sdx_gpio.h has the sources). unit/alert_led
+ * 0/1 writes the byte at GPIOBASE+0x09 from the module's shadow, SDX_ALERT_B1_OFF or SDX_ALERT_B1_ON: never from a
+ * read, because the LVL register reads 0 for outputs (the 13:11 pulse wrote 0x14 and read back 0x10). Attached only
+ * where GPIO 10 is a GPIO output at load (the DS2415+); written 0 at load and at unload. Under sdx_pch_lock, the lock
+ * of the GPIO 49 writes, so no two GPIOBASE writes ever interleave.
+ */
+static struct {
+	bool region;			/* +0x00..+0x0b requested and GPIO 10 checked: writes allowed */
+	u32 use_sel, io_sel;		/* read at attach */
+	u8 b1_read;			/* +0x09 as read at attach: log only (outputs read 0) */
+	u8 cur_b1;			/* the shadow: the byte last written */
+	int err;			/* last write result */
+	const char *state;		/* "ok" or why ALERT is not driven */
+} sdx_alert = { .state = "not attached (ds_leds=0)" };
+
+/* The ONLY write of the core-well byte. noipa + out of line: the guard stays in the object. Caller holds sdx_pch_lock. */
+static noinline __attribute__((__noipa__)) int sdx_alert_write(u8 v)
+{
+	u32 use, io;
+
+	if (!sdx_alert.region || !sdx_alert_b1_ok(v)) {
+		WARN_ONCE(1, "synology_dx: refused ALERT GPIO write 0x%x\n", v);
+		return -EPERM;
+	}
+	use = inl(sdx_pch.base + SDX_PCH_USE_SEL);
+	io = inl(sdx_pch.base + SDX_PCH_IO_SEL);
+	if (!sdx_alert_pin_ok(use, io)) {
+		pr_warn("ds alert: GPIO 10 is no longer a GPIO output (USE_SEL 0x%08x IO_SEL 0x%08x): not written\n",
+			use, io);
+		return -EIO;
+	}
+	outb(v, sdx_pch.base + SDX_PCH_LVL_B1);
+	sdx_alert.cur_b1 = v;
+	return 0;
+}
+
+/* sdx_pch_attach, under sdx_pch_lock, GPIOBASE checked: take the core-well ports if GPIO 10 is an output, ALERT off */
+static void sdx_alert_attach_locked(u16 base)
+{
+	if (!request_region(base + SDX_PCH_USE_SEL, SDX_ALERT_REGION, "synology_dx")) {
+		sdx_alert.state = "core-well GPIO ports owned by another driver: not touched";
+		return;
+	}
+	sdx_alert.use_sel = inl(base + SDX_PCH_USE_SEL);
+	sdx_alert.io_sel = inl(base + SDX_PCH_IO_SEL);
+	sdx_alert.b1_read = inb(base + SDX_PCH_LVL_B1);
+	if (!sdx_alert_pin_ok(sdx_alert.use_sel, sdx_alert.io_sel)) {
+		release_region(base + SDX_PCH_USE_SEL, SDX_ALERT_REGION);
+		sdx_alert.state = "GPIO 10 is not a GPIO output (USE_SEL/IO_SEL bit 10): not a DS2415+ ALERT, not touched";
+		return;
+	}
+	sdx_alert.region = true;
+	sdx_alert.err = sdx_alert_write(SDX_ALERT_B1_OFF);
+	sdx_alert.state = sdx_alert.err ? "ALERT off at load FAILED" : "ok";
+	pr_warn("ds alert: %s: USE_SEL 0x%08x IO_SEL 0x%08x LVL byte 1 read 0x%02x, written 0x%02x (ALERT off)\n",
+		sdx_alert.state, sdx_alert.use_sel, sdx_alert.io_sel, sdx_alert.b1_read, SDX_ALERT_B1_OFF);
+}
+
 /* a controller enabled its LEDs: GPIO 49 high if it is not already */
 static void sdx_pch_get(void)
 {
@@ -1592,6 +1657,7 @@ static void sdx_pch_attach(void)
 	}
 	base = cfg & SDX_PCH_BASE_MASK;
 	sdx_pch.base = base;
+	sdx_alert_attach_locked(base);	/* 0.8.0: independent of GPIO 49 */
 	if (!request_region(base + SDX_PCH_USE_SEL2, SDX_PCH_REGION, "synology_dx")) {
 		sdx_pch.state = "GPIO I/O ports owned by another driver: not touched";
 		goto out;
@@ -1628,6 +1694,13 @@ static void sdx_pch_detach(void)
 		release_region(sdx_pch.base + SDX_PCH_USE_SEL2, SDX_PCH_REGION);
 		sdx_pch.region = false;
 	}
+	if (sdx_alert.region) {		/* 0.8.0: ALERT off at unload, whatever the shadow says */
+		sdx_alert.err = sdx_alert_write(SDX_ALERT_B1_OFF);
+		pr_warn("ds alert: unload: ALERT off (0x%02x): %s\n", SDX_ALERT_B1_OFF, sdx_alert.err ? "FAILED" : "written");
+		release_region(sdx_pch.base + SDX_PCH_USE_SEL, SDX_ALERT_REGION);
+		sdx_alert.region = false;
+	}
+	sdx_alert.state = "detached";
 	sdx_pch.on = false;
 	sdx_pch.users = 0;
 	sdx_pch.state = "detached";
@@ -1650,8 +1723,42 @@ static ssize_t sdx_pch_show(struct kobject *kobj, struct kobj_attribute *ka, cha
 			       sdx_pch.state, sdx_pch.base, sdx_pch.use_sel2, sdx_pch.io_sel2,
 			       sdx_pch.load_b2, sdx_pch.cur_b2, sdx_pch.region ? inb(sdx_pch.base + SDX_PCH_LVL2_B2) : 0,
 			       sdx_pch.users, sdx_pch.err);
+	if (strcmp(ka->attr.name, "pch_led_enable"))
+		n += sysfs_emit_at(buf, n, "alert_state %s\nalert_use_sel 0x%08x\nalert_io_sel 0x%08x\nalert_b1_read_at_load 0x%02x\nalert_b1_written 0x%02x\nalert_last_write %d\n",
+				   sdx_alert.state, sdx_alert.use_sel, sdx_alert.io_sel, sdx_alert.b1_read,
+				   sdx_alert.cur_b1, sdx_alert.err);
 	mutex_unlock(&sdx_pch_lock);
 	return n;
+}
+
+/* unit/alert_led: 1 = ALERT on (the board blinks it), 0 = off; reads the shadow */
+static ssize_t sdx_alert_show(struct kobject *kobj, struct kobj_attribute *ka, char *buf)
+{
+	ssize_t n;
+
+	mutex_lock(&sdx_pch_lock);
+	n = sysfs_emit(buf, "%d\n", sdx_alert.cur_b1 == SDX_ALERT_B1_ON);
+	mutex_unlock(&sdx_pch_lock);
+	return n;
+}
+
+static ssize_t sdx_alert_store(struct kobject *kobj, struct kobj_attribute *ka, const char *buf, size_t len)
+{
+	unsigned int v;
+	int rc;
+
+	if (kstrtouint(buf, 10, &v) || v > 1)
+		return -EINVAL;		/* exactly 0 or 1 */
+	mutex_lock(&sdx_pch_lock);
+	if (!sdx_alert.region) {
+		rc = -ENODEV;
+	} else {
+		rc = sdx_alert_write(v ? SDX_ALERT_B1_ON : SDX_ALERT_B1_OFF);
+		sdx_alert.err = rc;
+		pr_warn("ds alert: alert_led=%u: %s\n", v, rc ? "FAILED" : "written");
+	}
+	mutex_unlock(&sdx_pch_lock);
+	return rc ? rc : len;
 }
 
 static struct kobj_attribute sdx_pch_attr_enable = __ATTR(pch_led_enable, 0444, sdx_pch_show, NULL);
@@ -2343,4 +2450,4 @@ module_exit(sdx_exit);
 
 MODULE_DESCRIPTION("Synology DX1215 (88SM9705 PMP) GPIO: fan level and disk LEDs; DS2415+ 88SE9215 bay LEDs + PCH GPIO 49 orange enable (phase 3)");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.7.1");
+MODULE_VERSION("0.8.0");

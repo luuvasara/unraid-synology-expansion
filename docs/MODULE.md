@@ -1,4 +1,4 @@
-# synology_dx: DX1215 kernel module (0.7.1)
+# synology_dx: DX1215 kernel module (0.8.0)
 
 Written: 2026-10-25. Out-of-tree Linux module for the Synology DX1215 expansion unit (four
 Marvell 88SM9705 port multipliers behind the DS2415+'s 88SE9235) on Unraid 7.3.4,
@@ -31,6 +31,52 @@ the 16-bit register number in HOB_FEATURE (mainline `sata_pmp_read` truncates it
 
 Phase 1 ran on the box 2026-10-25 (`experiments/2026-10-25-synology-dx-phase1/RESULT.md`): all
 as expected, idle 0x3a0 = 0x0006c000, 0x3a4 = 0x000fffff on all four PMPs.
+
+## 0.8.0 (branch feat/led-unify, 2026-12-18): the DS2415+ front ALERT LED (`unit/alert_led`), NOT yet run on the box
+
+**What drives it.** DSM's `synobios.ko` sets `giAlertGPIOPin = 10` for the DS2415+ and switches the LED with
+`SetAlarmLedByGPIO` (1 = on). On camera 2026-12-18 (F105 G1, synology-db, Unraid 7.3.6) chipset GPIO 10 high lit the ALERT
+LED red-orange, blinking by itself: lit in 9 of 15 frames while high, 0 before, 0 after, with the STATUS LED as the
+control. Low = dark. The front MCU bytes LA1-LA3 did nothing (F105).
+
+**The write.** `unit/alert_led` takes exactly `0` or `1` (a trailing newline is fine; anything else: `-EINVAL`, no port
+access). It writes one byte, the core-well GPIO level byte at GPIOBASE+0x09 (pins 8-15; GPIO 10 = bit 2), with one
+`outb` in `sdx_alert_write()` (noinline, noipa). That function checks that the value is 0x00 or 0x04, reads USE_SEL
+(+0x00) and IO_SEL (+0x04) again and writes only while GPIO 10 is still a GPIO and an output. It runs under
+`sdx_pch_lock`, the lock of the GPIO 49 writes, so no two GPIOBASE writes interleave. `ds/pch` shows `alert_state`, the
+USE_SEL and IO_SEL read at load, the +0x09 byte read at load, the byte last written and the last result.
+
+**Where it attaches.** Only where GPIO 10 is a GPIO output at load (USE_SEL bit 10 = 1, IO_SEL bit 10 = 0) and the ports
++0x00..+0x0b are free (`request_region`). That is the DS2415+ (USE_SEL 0x18079c31, IO_SEL 0x18051831, read by
+synology-db 2026-12-18). Elsewhere `alert_led` reads 0, a write gives `-ENODEV`, and nothing is written. The module
+writes ALERT off (0x00) at load and again at unload, before it releases the ports.
+
+**Why the byte comes from the module's own copy, and why 0x00 / 0x04.** On this chip a read of a level byte gives 0
+for every output pin, whatever it drives: G1 wrote 0x14 to +0x09 and read back 0x10 (0x10 is pin 12, an input), and
+after writing 0x10 it read 0x00. So a read-modify-write cannot keep the other outputs as they are. The byte is written
+in full from a copy the module owns, set to 0x00 at load. The value follows DSM:
+
+- DSM's GPL `lpc_ich.c` keeps `static u32 coreWellGpio = 0;`, lists `static u32 avoton_writable_pin[] = {10, 15, 16,
+  17, 49, 50, 53, 54};` and writes the level from that copy: `*pVal_lvl |= 1 << mppPin; outl(*pVal_lvl, addr_lvl);`.
+  DSM's first ALERT-on write is therefore 0x00000400: pins 15 and 17 get 0 from DSM too. (Its IO_SEL constant
+  `avoton_corewell_gpioin_pin = 0x18041831`, "pin 15 16 and 17 used as output pin for DS415+", also makes pin 16 an
+  output; under Unraid IO_SEL reads 0x18051831, pin 16 an input. This module never writes IO_SEL or USE_SEL.)
+- Outputs on the unit (USE_SEL & ~IO_SEL = 0x00028400): pins 10, 15 and 17. Pin 17 is in the next byte (+0x0a) and is
+  never written by this module. Pin 15 is the only other output in the +0x09 byte; it is written 0. Pins 11 and 12 are
+  inputs and pins 8, 9, 13 and 14 are native functions; a level write does not drive those (Intel's GPIO level register
+  drives output pins only: an inference from the register's purpose, not measured).
+- Pin 15 was written 0 twice on 2026-12-18 (G1's read-modify-write and an earlier rewrite) with no visible change.
+  **What pin 15 drives on the DS2415+ is not known.**
+  The module drives it 0, the value DSM's own copy gives it, and never 1 (the value guard allows 0x00 and 0x04 only).
+
+**Tests.** `tests/test-alert-sim.sh` runs the module's own PCH code (extracted verbatim) against a simulated Avoton GPIO
+block with the measured values: every write goes to +0x09 or +0x8a under the lock, pin 15 never high, +0x0a never
+written, ALERT off after load (also when it was on before) and after unload, `0`/`1` only (12 other inputs refused
+without a port write), the pin re-check, GPIO 49 interleaved, and no write where GPIO 10 is an input or the ports are
+taken. Control: the 0.7.1 source fails it (rc 1, no ALERT code). `check-readonly.sh` adds source rules (guard, re-read,
+one `outb`, call values, shadow set only in the writer, attach order, off at unload, store under the lock, header
+values) and object rules (`test $0xfb` guard, `bt $0xa` on both registers, port +0x9, two reads before the write,
+exactly two `outb` in the object: GPIO 49 and ALERT). 23 new mutants (src, sim, encoding, object) are all rejected.
 
 ## 0.7.1 (branch feat/led-unify, 2026-12-18): LEDs off without orange (F106), NOT yet run on the box
 

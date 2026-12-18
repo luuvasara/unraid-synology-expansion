@@ -235,4 +235,32 @@ static inline int sdx_pch_b2_ok(unsigned int v, unsigned int load)
 	return v <= 0xffu && load <= 0xffu && !((v ^ load) & ~SDX_PCH_B2_BIT);
 }
 
+/* ---- 0.8.0 (F105): DS2415+ front ALERT LED = Avoton core-well GPIO 10 ----
+ * DSM's synobios.ko installs SetAlarmLedByGPIO with giAlertGPIOPin = 10 for the DS2415+, and its lpc_ich.c writes the
+ * core-well LVL (GPIOBASE+0x08) from a shadow that starts at 0 (outputs cannot be read back on Avoton). On camera
+ * 2026-12-18 (G1): GPIO 10 high = ALERT lit, blinking by itself; low = dark. Core well: USE_SEL +0x00 (1 = GPIO),
+ * IO_SEL +0x04 (0 = output), LVL +0x08. The only write is the byte at +0x09 (pins 8-15) from the module's shadow:
+ * 0x00 (ALERT off) or 0x04 (GPIO 10 high). The only other output in that byte is pin 15 (IO_SEL 0x18051831 at the
+ * unit): it is written 0, as DSM's shadow does on its first write; what pin 15 drives is unknown. Pin 17 (the other
+ * core-well output) is in byte +0x0a and never written. */
+#define SDX_PCH_USE_SEL		0x00
+#define SDX_PCH_IO_SEL		0x04
+#define SDX_PCH_LVL_B1		0x09	/* byte 1 of the core-well LVL: pins 8-15 */
+#define SDX_ALERT_REGION	0x0c	/* +0x00..+0x0b: USE_SEL, IO_SEL, LVL */
+#define SDX_ALERT_GPIO10	(1u << 10)
+#define SDX_ALERT_B1_OFF	0x00u
+#define SDX_ALERT_B1_ON		0x04u	/* GPIO 10 = bit 2 of the byte at +0x09 */
+
+/* GPIO 10 is a GPIO (USE_SEL bit 10 = 1) and an output (IO_SEL bit 10 = 0) */
+static inline int sdx_alert_pin_ok(unsigned int use_sel, unsigned int io_sel)
+{
+	return (use_sel & SDX_ALERT_GPIO10) && !(io_sel & SDX_ALERT_GPIO10);
+}
+
+/* a byte for +0x09: exactly one of the two shadow values */
+static inline int sdx_alert_b1_ok(unsigned int v)
+{
+	return v == SDX_ALERT_B1_OFF || v == SDX_ALERT_B1_ON;
+}
+
 #endif

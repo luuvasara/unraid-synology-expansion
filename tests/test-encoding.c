@@ -244,6 +244,27 @@ int main(void)
 		/* bases 0x400..0xff00 in 0x80 steps (0x1f7 values) x 64 low-bit patterns with bit 0 set */
 		EXPECT(n == 0x1f7ul * 64, "GPIOBASE accepts %lu config values, expected %lu", n, 0x1f7ul * 64);
 	}
+	/* ---- 0.8.0 (F105): DS2415+ ALERT = core-well GPIO 10, byte +0x09 bit 2 ---- */
+	{
+		unsigned long n, v;
+
+		EXPECT(SDX_PCH_USE_SEL == 0x00 && SDX_PCH_IO_SEL == 0x04 && SDX_PCH_LVL_B1 == 0x09 && SDX_ALERT_REGION == 0x0c,
+		       "core-well offsets");
+		EXPECT(SDX_ALERT_B1_ON == (SDX_ALERT_GPIO10 >> 8 * (SDX_PCH_LVL_B1 - 0x08)) && SDX_ALERT_GPIO10 == (1u << 10),
+		       "ALERT byte bit = GPIO 10 in LVL byte 1");
+		EXPECT(SDX_ALERT_B1_OFF == 0 && !(SDX_ALERT_B1_ON & 0x80u), "ALERT shadow values never drive pin 15");
+		EXPECT(SDX_PCH_USE_SEL + SDX_ALERT_REGION == SDX_PCH_LVL_B1 + 3, "core-well region covers USE_SEL..LVL exactly");
+		for (n = 0, v = 0; v < 0x10000ul; v++)
+			n += sdx_alert_b1_ok((unsigned int)v) ? 1 : 0;
+		EXPECT(n == 2 && sdx_alert_b1_ok(0) && sdx_alert_b1_ok(4) && !sdx_alert_b1_ok(0x84) && !sdx_alert_b1_ok(0x14) &&
+		       !sdx_alert_b1_ok(0x104), "ALERT byte guard accepts %lu values, expected exactly 0x00 and 0x04", n);
+		/* measured on the DS2415+ (synology-db 2026-12-18): USE_SEL 0x18079c31, IO_SEL 0x18051831 */
+		EXPECT(sdx_alert_pin_ok(0x18079c31u, 0x18051831u) && !sdx_alert_pin_ok(0x18079831u, 0x18051831u) &&
+		       !sdx_alert_pin_ok(0x18079c31u, 0x18051c31u) && !sdx_alert_pin_ok(0, 0) && sdx_alert_pin_ok(1u << 10, 0),
+		       "GPIO 10 output check (DS2415+ values pass; not-GPIO or input refused)");
+		EXPECT(((0x18079c31u & ~0x18051831u) & 0xffffffffu) == ((1u << 10) | (1u << 15) | (1u << 17)),
+		       "DS2415+ core-well outputs are pins 10, 15, 17 (documented in MODULE.md)");
+	}
 	if (!fails)
 		printf("test-encoding: OK\n");
 	return fails != 0;
